@@ -119,4 +119,10 @@ base64.
   and base64-encoded". Deterministic output.
 - `functions/gunzip/1.0/` (GUNZIP) — decompresses gzip data.
 
+A generic hashing step, tested on a canvas:
+
+- `functions/hash-text/1.0/` (Hash Text) — SHA-256/384/512, SHA-1, MD5 or HMAC-SHA256/384/512 of
+  a text, as hex or base64. Replaces the classic hash expressions (`sha256`, `hmac_sha256`, ...),
+  with the same output.
+
 See `docs/developer-learnings-log.md` for the full history.
