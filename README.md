@@ -119,4 +119,9 @@ base64.
   and base64-encoded". Deterministic output.
 - `functions/gunzip/1.0/` (GUNZIP) — decompresses gzip data.
 
+A generic encoding step, tested on a canvas:
+
+- `functions/base64-text/1.0/` (Base64) — encodes text as base64 or decodes it, standard or
+  URL-safe. Replaces the classic `base64_encode` and `base64_decode` expressions.
+
 See `docs/developer-learnings-log.md` for the full history.
