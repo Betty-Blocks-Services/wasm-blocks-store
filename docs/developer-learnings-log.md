@@ -8,6 +8,30 @@ Each entry: the fact, how it was found, and where it should eventually land in t
 
 ---
 
+## A file property in a Value option arrives as an object with its `url`; with debug logging on, the action then answers with an empty wasmcloud 500 after the step succeeded (2026-11-29)
+
+**Fact:** `import-records` 1.0 takes its import file through a Value option with `allowedKinds: ["STRING", "FILE"]`, typed `betty-value` (a JSON string) in the WIT. On the canvas, both a file property of a record and a URL as text worked: the step read the file property's `url` (the `{"name": ..., "url": ...}` shape the native Send Mail step reads) and imported the file.
+
+With **debug logging on** for the action and a **file property** selected in that option, the action's response to the caller is always:
+
+```json
+{ "errors": [ { "extensions": { "runtime": "wasmcloud", "statusCode": 500 }, "message": "" } ] }
+```
+
+The import has run completely at that point (the records are in the database), and the action log shows no error. With debug logging off, or with a URL as text in the same option, the response is fine.
+
+**How found:** canvas runs of `import-records`, switching debug logging and the kind of value in the Import file option one at a time.
+
+**Cause (inferred, not confirmed):** the step itself does no logging, and its code path is the same for a file and a URL once the `url` is read, so the failure is most likely in what the platform does with the step's inputs when debug logging is on: logging a FILE-kind value. Not yet checked: whether a native step with a FILE value (Add Variable to Array allows `FILE`) gives the same 500 with debug logging on, which would show it is not specific to custom steps.
+
+**Why it matters:** the empty 500 looks like a failed action to the end user while the data was written, and nothing in the action log points at the cause. When an action with a file input answers with this error, turn debug logging off before debugging the step. An earlier identical 500 with a belongs-to relation mapping in the same step (2026-11-27, before the option accepted a file) is not explained by this yet: whether debug logging was on in that run was not recorded.
+
+**Where this lands:** the crash course's known-issues section, and `import-records/1.0/README.md`.
+
+**Status:** observed on a canvas, 2026-11-29 (the conditions confirmed; the cause inferred).
+
+---
+
 ## `createMany<Model>` and `upsertMany<Model>` mutations with an `$input` variable work through the host `request` function (2026-11-26)
 
 **Fact:** `import-records` 1.0 writes with `request(helper-context, "mutation { createMany<Model>(input: $input) { id } }", "{\"input\": [...]}")`: the `betty-blocks-types:data-api@3.0.0` host function with the `helper-context`, and the records as a GraphQL variable (`$input` is not declared in the document). On the canvas this created the records of an imported CSV, and with deduplication on, `upsertMany<Model>(input: $input)` (each input with the existing `id`) updated the matching records. The duplicate lookup, `query($where: <Model>FilterInput) { all<Model>(where: $where, skip:, take: 200) { ... } }` with `where` as a variable, worked too. This qualifies the 2026-10-23 entry below, where a direct `updatePerson(id:, input: { ... })` mutation with the input inline and no variables was refused: a direct mutation is not refused as such. Which difference matters (the bulk mutation, or the input as a variable) is not isolated.
