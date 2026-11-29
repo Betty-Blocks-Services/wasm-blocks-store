@@ -8,6 +8,25 @@ Each entry: the fact, how it was found, and where it should eventually land in t
 
 ---
 
+## The Data API returns a Decimal property as a string with its scale, e.g. "100.00" (2026-11-29)
+
+**Fact, confirmed live:** a Decimal property read through the Data API reaches a step as a JSON
+**string** with its full scale, e.g. `"100.00"`, not as a JSON number. A step with a `Value` input
+(WIT `json-string`) receives it as `"\"100.00\""`.
+
+**How found:** canvas test of the `hash-text` step after its Text input became a `Value` option
+that also accepts numbers and booleans; a Data API decimal hashed as the text `100.00`.
+
+**Why it matters:** a step that expects a number for a decimal must also accept a string, and the
+scale is kept (`100.00` is not `100`), which matters when the value is hashed, signed or compared
+as text. Whole numbers and other number variables arrive as JSON numbers.
+
+**Where this lands:** crash-course section on `Value` inputs; `hash-text` README.
+
+**Status:** confirmed (canvas).
+
+---
+
 ## Step icon names: no published list, an unknown name silently shows a lightning icon; the colors are a fixed list of 8 (2026-11-24)
 
 **Fact:** the schema `bb functions validate` uses ([`bettyblocks/json-schema` `schemas/actions/function.json`](https://github.com/bettyblocks/json-schema/blob/master/schemas/actions/function.json), last changed 2026-11-16) fixes `icon.color` to `Yellow`, `Green`, `Pink`, `Orange`, `Purple`, `Blue`, `Teal`, `Grey`, but `icon.name` is any string ("defined by a set we have available in our framework"). The public `@betty-blocks/design` package (30.0.0) has 198 icon components, but it is not that set: 10 of the 18 names the official steps use (`UploadIcon`, `TrashIcon`, `ActionsIcon`, ...) are not in it.

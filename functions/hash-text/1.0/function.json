@@ -55,14 +55,15 @@
     },
     {
       "meta": {
-        "type": "Text",
+        "type": "Value",
+        "allowedKinds": [],
         "validations": {
           "required": true
         }
       },
       "name": "text",
       "label": "Text",
-      "info": "The text to hash, exactly as it is: spaces and line breaks change the hash. Hashed as UTF-8 bytes."
+      "info": "The text to hash, exactly as it is: spaces and line breaks change the hash. Hashed as UTF-8 bytes. A number or true/false is hashed as its text; an empty value, a record or a list is refused."
     },
     {
       "meta": {

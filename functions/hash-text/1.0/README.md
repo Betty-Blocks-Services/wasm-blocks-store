@@ -23,7 +23,8 @@ Typical uses: sign a request for an API that asks for an HMAC signature, check t
 incoming webhook (hash the body with the shared secret and compare it to the signature header), or
 make a fingerprint of a value to compare later.
 
-**Status:** published with `bb functions publish` and run on a canvas. Also tested locally (unit
+**Status:** published with `bb functions publish` and run on a canvas, with text, numbers and
+booleans as Text, and with a decimal from the Data API. Also tested locally (unit
 tests with the classic expression reference examples, the FIPS 180 and RFC 4231 test vectors, and
 tests through a real component instance).
 
@@ -32,7 +33,7 @@ tests through a real component instance).
 | Option | Notes |
 |---|---|
 | Algorithm | `sha256` (default), `sha384`, `sha512`, `sha1`, `md5`, `hmac-sha256`, `hmac-sha384` or `hmac-sha512` |
-| Text | The text to hash, as UTF-8 bytes. An empty variable hashes the empty string |
+| Text | The text to hash, as UTF-8 bytes. A number or `true`/`false` is hashed as its text, as the classic expressions converted it; an empty value (null), a record or a list is refused. An empty text value hashes the empty string |
 | Secret key | Required for the HMAC algorithms, and must be empty for the others. Used as UTF-8 text |
 | Output encoding | `hex` (default, lowercase, as the classic expressions) or `base64` (standard, padded) |
 | Hash | The result |
@@ -42,6 +43,13 @@ tests through a real component instance).
 - **The text is hashed exactly as it is.** A trailing space or line break, or `\r\n` instead of
   `\n`, gives a different hash. When checking a webhook signature, hash the raw body the sender
   signed, not a re-formatted copy.
+- **Numbers and booleans are converted to text**, as the classic expressions did implicitly:
+  `42` hashes as `"42"`, `true` as `"true"`. A Decimal property from the Data API arrives as text
+  with its scale (`"100.00"`, tested on a canvas), so it is hashed exactly as stored. Another
+  number keeps the digits the platform sends, which follow JavaScript, not Ruby: a whole number
+  written as `5.0` would arrive as `5`, where the classic Ruby `to_s` gave `"5.0"` (not tested).
+- **Null, records and lists are refused** with an error: null usually means a variable without a
+  value, and hashing the text `"null"` would hide that; a record or list has no single text form.
 - **Hex is lowercase.** Compare hashes from systems that send uppercase hex case-insensitively.
 - **The secret key is used as UTF-8 text**, as in the classic `hmac_*` expressions. Some systems
   hand out a key that is itself hex or base64 and expect the decoded bytes to be the key; this

@@ -89,6 +89,30 @@ fn parse_output_encoding(value: &str) -> Result<OutputEncoding, String> {
     }
 }
 
+/// The classic expressions converted their input to a string implicitly, so this does too:
+/// a number or boolean is hashed as its text. Text arrives as JSON (a Value option), so a number
+/// keeps the exact digits the platform sent. An empty value (null), a record or a list is refused:
+/// it has no single text form, and hashing e.g. "null" would hide a missing variable.
+fn text_from_json(text: &str) -> Result<String, String> {
+    let value: serde_json::Value = serde_json::from_str(text).map_err(|error| {
+        format!("\"Text\" did not arrive as a valid value ({error}) — fill in \"Text\" with text or a variable")
+    })?;
+    match value {
+        serde_json::Value::String(text) => Ok(text),
+        serde_json::Value::Number(_) => Ok(text.trim().to_string()),
+        serde_json::Value::Bool(flag) => Ok(flag.to_string()),
+        serde_json::Value::Null => Err(
+            "\"Text\" is empty (null) — check that the variable you use has a value; to hash empty text, pass an empty text value".to_string(),
+        ),
+        serde_json::Value::Array(_) => Err(
+            "\"Text\" is a list, which has no single text form to hash — pass text, a number or true/false (e.g. one property of a record)".to_string(),
+        ),
+        serde_json::Value::Object(_) => Err(
+            "\"Text\" is a record (object), which has no single text form to hash — pass text, a number or true/false (e.g. one property of the record)".to_string(),
+        ),
+    }
+}
+
 fn to_hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut hex = String::with_capacity(bytes.len() * 2);
@@ -115,6 +139,8 @@ fn hash_text(
     // Validate every option before doing any work, so a misconfiguration is reported first.
     let algorithm = parse_algorithm(algorithm)?;
     let output_encoding = parse_output_encoding(output_encoding)?;
+    let text = text_from_json(text)?;
+    let text = text.as_str();
     let name = algorithm.label();
     if algorithm.uses_key() && secret_key.is_empty() {
         return Err(format!(
@@ -148,13 +174,13 @@ fn hash_text(
 impl Guest for HashText {
     fn hash_text(
         algorithm: String,
-        text: Option<String>,
+        text: String,
         secret_key: Option<String>,
         output_encoding: String,
     ) -> Result<String, String> {
         hash_text(
             &algorithm,
-            text.as_deref().unwrap_or_default(),
+            &text,
             secret_key.as_deref().unwrap_or_default(),
             &output_encoding,
         )
@@ -163,7 +189,54 @@ impl Guest for HashText {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+
+    /// Calls the step with `text` as the JSON string the platform sends for a text value.
+    fn hash_text(algorithm: &str, text: &str, key: &str, encoding: &str) -> Result<String, String> {
+        super::hash_text(
+            algorithm,
+            &serde_json::to_string(text).unwrap(),
+            key,
+            encoding,
+        )
+    }
+
+    #[test]
+    fn numbers_and_booleans_are_hashed_as_their_text() {
+        for (json, text) in [
+            ("42", "42"),
+            ("-1.5", "-1.5"),
+            ("1e3", "1e3"),
+            ("true", "true"),
+            ("false", "false"),
+        ] {
+            assert_eq!(
+                super::hash_text("sha256", json, "", "hex").unwrap(),
+                hash_text("sha256", text, "", "hex").unwrap(),
+                "{json}"
+            );
+        }
+    }
+
+    #[test]
+    fn null_lists_and_records_are_refused() {
+        for (json, expected) in [
+            ("null", "is empty (null)"),
+            ("[1, 2]", "is a list"),
+            ("{\"a\": 1}", "is a record"),
+            ("not json", "did not arrive as a valid value"),
+        ] {
+            let error = super::hash_text("sha256", json, "", "hex").unwrap_err();
+            assert!(error.contains(expected), "{json}: {error}");
+        }
+    }
+
+    #[test]
+    fn an_empty_text_value_hashes_the_empty_string() {
+        assert_eq!(
+            super::hash_text("sha1", "\"\"", "", "hex").unwrap(),
+            "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+        );
+    }
 
     #[test]
     fn sha256_matches_the_fips_180_test_vectors() {

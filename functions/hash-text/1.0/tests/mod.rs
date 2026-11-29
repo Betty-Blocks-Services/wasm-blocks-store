@@ -6,7 +6,7 @@ mod bindings {
 
 fn hash_text(
     algorithm: &str,
-    text: Option<&str>,
+    text: &str,
     secret_key: Option<&str>,
     output_encoding: &str,
 ) -> Result<String, String> {
@@ -18,7 +18,7 @@ fn hash_text(
         .call_hash_text(
             &mut component.store,
             algorithm,
-            text,
+            &String::from(text),
             secret_key,
             output_encoding,
         )
@@ -28,7 +28,7 @@ fn hash_text(
 #[test]
 fn hashes_with_sha256_through_a_real_component_instance() {
     assert_eq!(
-        hash_text("sha256", Some("abc"), None, "hex").unwrap(),
+        hash_text("sha256", "\"abc\"", None, "hex").unwrap(),
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
 }
@@ -39,7 +39,7 @@ fn signs_with_hmac_sha256_through_a_real_component_instance() {
     assert_eq!(
         hash_text(
             "hmac-sha256",
-            Some("what do ya want for nothing?"),
+            "\"what do ya want for nothing?\"",
             Some("Jefe"),
             "base64"
         )
@@ -49,15 +49,21 @@ fn signs_with_hmac_sha256_through_a_real_component_instance() {
 }
 
 #[test]
-fn an_empty_text_variable_hashes_the_empty_string() {
+fn a_number_is_hashed_as_its_text_through_a_real_component_instance() {
     assert_eq!(
-        hash_text("sha1", None, Some(""), "hex").unwrap(),
-        "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+        hash_text("sha1", "42", Some(""), "hex").unwrap(),
+        hash_text("sha1", "\"42\"", None, "hex").unwrap()
     );
 }
 
 #[test]
+fn null_text_fails_with_a_readable_error() {
+    let error = hash_text("sha256", "null", None, "hex").unwrap_err();
+    assert!(error.contains("\"Text\" is empty"), "{error}");
+}
+
+#[test]
 fn hmac_without_a_key_fails_with_a_readable_error() {
-    let error = hash_text("hmac-sha256", Some("message"), None, "hex").unwrap_err();
+    let error = hash_text("hmac-sha256", "\"message\"", None, "hex").unwrap_err();
     assert!(error.contains("\"Secret key\" is empty"), "{error}");
 }
