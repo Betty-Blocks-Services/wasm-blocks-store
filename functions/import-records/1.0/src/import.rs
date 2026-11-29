@@ -29,6 +29,18 @@ pub enum UniqueType {
     Id,
 }
 
+/// Which columns must be in the file (the Column check option).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnCheck {
+    Off,
+    /// The columns whose key ends in `*`.
+    Required,
+    /// Every column of the Import mapping and the Update mapping.
+    Mapped,
+    /// Every mapped column, and no other columns in the file.
+    Exact,
+}
+
 impl UniqueType {
     fn match_kind(self) -> MatchKind {
         match self {
@@ -50,7 +62,7 @@ pub struct Params {
     pub defaults: Vec<(String, Value)>,
     /// The column name (as in the Import mapping) and type that identify an existing record.
     pub dedup: Option<(String, UniqueType)>,
-    pub validate_required: bool,
+    pub column_check: ColumnCheck,
 }
 
 /// The options as they arrive, before they are checked.
@@ -63,7 +75,7 @@ pub struct Options<'a> {
     pub unique_column: Option<&'a str>,
     pub unique_type: UniqueType,
     pub update_mapping: &'a str,
-    pub validate_required: bool,
+    pub column_check: ColumnCheck,
 }
 
 impl Params {
@@ -141,8 +153,19 @@ impl Params {
             formats,
             defaults,
             dedup,
-            validate_required: options.validate_required,
+            column_check: options.column_check,
         })
+    }
+
+    /// The mapped columns the import reads. The Update mapping is only read with deduplication
+    /// on, so without it its columns are not checked, converted or looked up.
+    fn used_columns(&self) -> impl Iterator<Item = &MappedColumn> {
+        let update: &[MappedColumn] = if self.dedup.is_some() {
+            &self.update
+        } else {
+            &[]
+        };
+        self.import.iter().chain(update)
     }
 
     fn format_of(&self, column: &str) -> Option<&Format> {
@@ -167,6 +190,9 @@ pub struct Summary {
     pub updated: usize,
     /// Rows left out because their unique column was empty (deduplication only).
     pub skipped: usize,
+    /// Rows whose new unique value an earlier row of the file already has: merged into that
+    /// row's record instead of creating a second one (deduplication only).
+    pub merged: usize,
     pub unique_column: String,
     /// Relation values for which no related record was found.
     pub unmatched: usize,
@@ -184,6 +210,12 @@ impl Summary {
                 self.unique_column, self.skipped
             );
         }
+        if self.merged > 0 {
+            text += &format!(
+                "; rows merged into an earlier row with the same \"{}\": {}",
+                self.unique_column, self.merged
+            );
+        }
         if self.unmatched > 0 {
             text += &format!(
                 "; relation values without a matching record: {}",
@@ -194,36 +226,143 @@ impl Summary {
     }
 }
 
+/// What `run` did.
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    Imported(Summary),
+    /// The columns of the file did not pass the Column check: nothing was imported. The message is
+    /// written for the user of the app, so a builder can show it as it is.
+    ColumnMismatch(String),
+}
+
+/// The message for the user when the file's columns do not pass the Column check, or `None` when
+/// they do (always `None` with the check off).
+pub fn check_columns(table: &Table, params: &Params) -> Option<String> {
+    if params.column_check == ColumnCheck::Off {
+        return None;
+    }
+    let used: Vec<&MappedColumn> = params.used_columns().collect();
+    let in_file = |column: &str| column_index(table, column).is_some();
+    let unique_column = params.dedup.as_ref().map(|(column, _)| column.as_str());
+    // Without any Import mapping column in the file nothing can be imported (often the wrong
+    // delimiter), so then every column of the Import mapping is reported, required or not.
+    let none_in_file = params.import.iter().all(|c| !in_file(&c.column));
+
+    let mut missing: Vec<&str> = Vec::new();
+    for column in &used {
+        let checked = match params.column_check {
+            ColumnCheck::Off => false,
+            // The unique column is needed to find existing records, starred or not.
+            ColumnCheck::Required => {
+                column.required
+                    || unique_column == Some(column.column.as_str())
+                    || (none_in_file && params.import.iter().any(|c| c.column == column.column))
+            }
+            ColumnCheck::Mapped | ColumnCheck::Exact => true,
+        };
+        if checked && !in_file(&column.column) && !missing.contains(&column.column.as_str()) {
+            missing.push(&column.column);
+        }
+    }
+
+    let mut unexpected: Vec<&str> = Vec::new();
+    let mut repeated: Vec<&str> = Vec::new();
+    if params.column_check == ColumnCheck::Exact {
+        // With no mapped column in the file every header would be unexpected: the list of the
+        // file's columns below says the same once.
+        if !none_in_file {
+            for header in &table.headers {
+                let mapped = used
+                    .iter()
+                    .any(|c| mapping::column_name(header) == c.column);
+                if !header.is_empty() && !mapped && !unexpected.contains(&header.as_str()) {
+                    unexpected.push(header);
+                }
+            }
+        }
+        // Only one of two headers for a column is read (see `column_index`), so the other one
+        // would be dropped without a word ("Name" twice, or "Name" and "Name*").
+        for column in &used {
+            let count = table
+                .headers
+                .iter()
+                .filter(|header| mapping::column_name(header) == column.column)
+                .count();
+            if count > 1 && !repeated.contains(&column.column.as_str()) {
+                repeated.push(&column.column);
+            }
+        }
+    }
+
+    if missing.is_empty() && unexpected.is_empty() && repeated.is_empty() {
+        return None;
+    }
+    let mut message = String::from("The columns of the file are not as expected.");
+    if !missing.is_empty() {
+        message += &format!(" Missing columns: {}.", missing.join(", "));
+    }
+    if !unexpected.is_empty() {
+        message += &format!(" Columns that are not expected: {}.", unexpected.join(", "));
+    }
+    if !repeated.is_empty() {
+        message += &format!(
+            " Columns that appear more than once: {}.",
+            repeated.join(", ")
+        );
+    }
+    if none_in_file {
+        message += &format!(" The file has the columns: {}.", file_columns(table));
+    }
+    message += " Nothing was imported.";
+    Some(message)
+}
+
+/// The header that names a mapped column. A header is read like a mapping key
+/// (`mapping::column_name`), so `Email`, `Email*` and `Email *` all name the column `Email`. A
+/// header that is exactly the column name wins (a starred template column next to it is ignored);
+/// otherwise the first one that names it.
+fn column_index(table: &Table, column: &str) -> Option<usize> {
+    let headers = &table.headers;
+    headers
+        .iter()
+        .position(|header| header == column)
+        .or_else(|| {
+            headers
+                .iter()
+                .position(|header| mapping::column_name(header) == column)
+        })
+}
+
+/// The file's column names for a message, without the empty headers of a trailing delimiter.
+fn file_columns(table: &Table) -> String {
+    let names: Vec<&str> = table
+        .headers
+        .iter()
+        .map(String::as_str)
+        .filter(|header| !header.is_empty())
+        .collect();
+    names.join(", ")
+}
+
 /// The values of one row, by column name. A column that is not in the file has no entry.
 type RowValues = HashMap<String, Value>;
 
-pub fn run(table: &Table, params: &Params, request: Request) -> Result<Summary, String> {
-    let index_of = |column: &str| {
-        table
-            .column(column)
-            .or_else(|| table.column(&format!("{column}*")))
-    };
-    let all_columns: Vec<&MappedColumn> = params.import.iter().chain(&params.update).collect();
-
-    if params.validate_required {
-        let mut missing: Vec<&str> = all_columns
-            .iter()
-            .filter(|c| c.required && index_of(&c.column).is_none())
-            .map(|c| c.column.as_str())
-            .collect();
-        let mut seen = std::collections::HashSet::new();
-        missing.retain(|column| seen.insert(*column));
-        if !missing.is_empty() {
-            return Err(format!(
-                "Required columns are missing from the file: {}. Nothing was imported",
-                missing.join(", ")
-            ));
-        }
+/// Checks the columns, then imports the rows. A column mismatch is not an error: it is returned
+/// as `Outcome::ColumnMismatch`, so the step does not fail and the builder can show the message.
+pub fn run(table: &Table, params: &Params, request: Request) -> Result<Outcome, String> {
+    if let Some(message) = check_columns(table, params) {
+        return Ok(Outcome::ColumnMismatch(message));
     }
+    import(table, params, request).map(Outcome::Imported)
+}
+
+fn import(table: &Table, params: &Params, request: Request) -> Result<Summary, String> {
+    let index_of = |column: &str| column_index(table, column);
+    let all_columns: Vec<&MappedColumn> = params.used_columns().collect();
     if params.import.iter().all(|c| index_of(&c.column).is_none()) {
         return Err(format!(
             "None of the columns of the Import mapping are in the file. The file has the columns: {}. Check the column names and the Delimiter",
-            table.headers.join(", ")
+            file_columns(table)
         ));
     }
     if let Some((column, _)) = &params.dedup
@@ -264,6 +403,14 @@ pub fn run(table: &Table, params: &Params, request: Request) -> Result<Summary, 
     let mut summary = Summary::default();
     let mut creates: Vec<(usize, Map<String, Value>)> = Vec::new();
     let mut updates: Vec<(usize, Map<String, Value>)> = Vec::new();
+
+    // A new unique value -> the index of its record in `creates`.
+    let mut created_keys: HashMap<String, usize> = HashMap::new();
+    let update_mapping = if params.update.is_empty() {
+        &params.import
+    } else {
+        &params.update
+    };
 
     let existing = match &params.dedup {
         Some((column, kind)) => {
@@ -324,18 +471,24 @@ pub fn run(table: &Table, params: &Params, request: Request) -> Result<Summary, 
             summary.skipped += 1;
             continue;
         };
-        match existing.get(&key) {
-            Some(id) => {
-                let mapping = if params.update.is_empty() {
-                    &params.import
-                } else {
-                    &params.update
-                };
-                let mut record = build(mapping, &mut summary.unmatched);
+        match (existing.get(&key), created_keys.get(&key)) {
+            (Some(id), _) => {
+                let mut record = build(update_mapping, &mut summary.unmatched);
                 record.insert(String::from("id"), id.clone());
                 updates.push((*number, record));
             }
-            None => creates.push((*number, build(&params.import, &mut summary.unmatched))),
+            // The value is new, but an earlier row creates it: this row updates that record, as
+            // it would if the rows were imported one by one. Without an id to update yet, its
+            // values are put on top of the record that is created.
+            (None, Some(&index)) => {
+                let record = build(update_mapping, &mut summary.unmatched);
+                creates[index].1.extend(record);
+                summary.merged += 1;
+            }
+            (None, None) => {
+                created_keys.insert(key, creates.len());
+                creates.push((*number, build(&params.import, &mut summary.unmatched)));
+            }
         }
     }
 
@@ -418,7 +571,7 @@ fn look_up_relations(
 ) -> Result<Lookups, String> {
     let mut lookups = Lookups::new();
     let mut done: Vec<(String, String)> = Vec::new();
-    for column in params.import.iter().chain(&params.update) {
+    for column in params.used_columns() {
         let Target::Relation {
             model, property, ..
         } = &column.target
@@ -676,7 +829,7 @@ mod tests {
             unique_column: None,
             unique_type: UniqueType::Text,
             update_mapping: "",
-            validate_required: false,
+            column_check: ColumnCheck::Off,
         }
     }
 
@@ -753,6 +906,24 @@ mod tests {
         run(table, params, &mut |query, variables| {
             mock.answer(query, variables)
         })
+        .map(|outcome| match outcome {
+            Outcome::Imported(summary) => summary,
+            Outcome::ColumnMismatch(message) => panic!("unexpected column mismatch: {message}"),
+        })
+    }
+
+    /// The Column errors message of a run, which must not reach the Data API.
+    fn mismatch(table: &Table, params: &Params) -> String {
+        let mut mock = Mock::new(vec![]);
+        let outcome = run(table, params, &mut |query, variables| {
+            mock.answer(query, variables)
+        })
+        .unwrap();
+        assert!(mock.queries.is_empty() && mock.mutations.is_empty());
+        match outcome {
+            Outcome::ColumnMismatch(message) => message,
+            Outcome::Imported(summary) => panic!("imported: {}", summary.text()),
+        }
     }
 
     #[test]
@@ -802,38 +973,38 @@ mod tests {
     }
 
     #[test]
-    fn missing_columns_are_left_out_or_fail_when_required() {
+    fn missing_columns_are_left_out_when_the_column_check_is_off() {
         let params = Params::new(options(r#"{"Name": "name", "Email*": "email"}"#)).unwrap();
         let mut mock = Mock::new(vec![]);
-        run_with(&table(&["Name"], &[&["Ann"]]), &params, &mut mock).unwrap();
+        run_with(
+            &table(&["Name", "Other"], &[&["Ann", "x"]]),
+            &params,
+            &mut mock,
+        )
+        .unwrap();
         assert_eq!(mock.mutations[0].1, json!([{"name": "Ann"}]));
+    }
 
-        let mut required = options(r#"{"Name": "name", "Email*": "email"}"#);
-        required.validate_required = true;
-        let params = Params::new(required).unwrap();
-        assert_eq!(
-            run_with(
-                &table(&["Name"], &[&["Ann"]]),
-                &params,
-                &mut Mock::new(vec![])
-            )
-            .unwrap_err(),
-            "Required columns are missing from the file: Email. Nothing was imported"
+    fn checked(import: &str, update: &str, check: ColumnCheck) -> Params {
+        let mut options = options(import);
+        options.update_mapping = update;
+        options.column_check = check;
+        Params::new(options).unwrap()
+    }
+
+    #[test]
+    fn the_required_check_names_each_missing_starred_column_once() {
+        let params = checked(
+            r#"{"Email*": "email", "Name*": "name", "Age": "age"}"#,
+            r#"{"Email*": "email"}"#,
+            ColumnCheck::Required,
         );
-        // A column required in both mappings is named once.
-        let mut both = options(r#"{"Email*": "email", "Name*": "name"}"#);
-        both.validate_required = true;
-        both.update_mapping = r#"{"Email*": "email"}"#;
         assert_eq!(
-            run_with(
-                &table(&["Age"], &[&["3"]]),
-                &Params::new(both).unwrap(),
-                &mut Mock::new(vec![])
-            )
-            .unwrap_err(),
-            "Required columns are missing from the file: Email, Name. Nothing was imported"
+            mismatch(&table(&["Age"], &[&["3"]]), &params),
+            "The columns of the file are not as expected. Missing columns: Email, Name. Nothing was imported."
         );
-        // The column may also be named with the * in the file.
+        // Age is not required, and the column may be named with its * in the file.
+        let mut mock = Mock::new(vec![]);
         run_with(
             &table(&["Name", "Email*"], &[&["Ann", "a@b.nl"]]),
             &params,
@@ -841,8 +1012,212 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            mock.mutations[1].1,
-            json!([{"name": "Ann", "email": "a@b.nl"}])
+            mock.mutations[0].1,
+            json!([{"email": "a@b.nl", "name": "Ann"}])
+        );
+    }
+
+    #[test]
+    fn the_mapped_check_needs_every_column_of_both_mappings() {
+        let mut options = options(r#"{"Name": "name", "Age": "age"}"#);
+        options.update_mapping = r#"{"Nickname": "nickname"}"#;
+        options.column_check = ColumnCheck::Mapped;
+        options.deduplicate = true;
+        options.unique_column = Some("Name");
+        let params = Params::new(options).unwrap();
+        assert_eq!(
+            mismatch(&table(&["Name", "Other"], &[&["Ann", "x"]]), &params),
+            "The columns of the file are not as expected. Missing columns: Age, Nickname. Nothing was imported."
+        );
+        // Columns outside the mappings are fine.
+        let mut mock = Mock::new(vec![]);
+        run_with(
+            &table(
+                &["Name", "Age", "Nickname", "Other"],
+                &[&["Ann", "3", "A", "x"]],
+            ),
+            &params,
+            &mut mock,
+        )
+        .unwrap();
+        assert_eq!(mock.mutations.len(), 1);
+    }
+
+    #[test]
+    fn the_exact_check_also_names_unexpected_columns() {
+        let params = checked(r#"{"Name": "name", "Age*": "age"}"#, "", ColumnCheck::Exact);
+        assert_eq!(
+            mismatch(
+                &table(
+                    &["Name", "Notes", "", "Notes", "Extra"],
+                    &[&["Ann", "x", "", "y", "z"]]
+                ),
+                &params
+            ),
+            "The columns of the file are not as expected. Missing columns: Age. Columns that are not expected: Notes, Extra. Nothing was imported."
+        );
+        assert_eq!(
+            mismatch(
+                &table(&["Name", "Age*", "Notes"], &[&["Ann", "3", "x"]]),
+                &params
+            ),
+            "The columns of the file are not as expected. Columns that are not expected: Notes. Nothing was imported."
+        );
+        // The mapped columns, in any order, with a * and an empty header from a trailing delimiter.
+        let mut mock = Mock::new(vec![]);
+        run_with(
+            &table(&["Age*", "Name", ""], &[&["3", "Ann", ""]]),
+            &params,
+            &mut mock,
+        )
+        .unwrap();
+        assert_eq!(mock.mutations[0].1, json!([{"name": "Ann", "age": "3"}]));
+    }
+
+    #[test]
+    fn the_update_mapping_is_not_checked_without_deduplication() {
+        // The Update mapping is only read with Deduplicate on, so its columns are not required.
+        for check in [ColumnCheck::Mapped, ColumnCheck::Exact] {
+            let params = checked(r#"{"Name": "name"}"#, r#"{"Nickname": "nickname"}"#, check);
+            let mut mock = Mock::new(vec![]);
+            let summary = run_with(&table(&["Name"], &[&["Ann"]]), &params, &mut mock).unwrap();
+            assert_eq!(summary.created, 1);
+            // With the Exact check a Nickname column is not expected either.
+            if check == ColumnCheck::Exact {
+                assert!(
+                    mismatch(&table(&["Name", "Nickname"], &[&["Ann", "A"]]), &params)
+                        .contains("Columns that are not expected: Nickname.")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_required_check_needs_the_unique_column() {
+        let mut options = options(r#"{"Email": "email", "Name": "name"}"#);
+        options.column_check = ColumnCheck::Required;
+        options.deduplicate = true;
+        options.unique_column = Some("Email");
+        let params = Params::new(options).unwrap();
+        assert_eq!(
+            mismatch(&table(&["Name"], &[&["Ann"]]), &params),
+            "The columns of the file are not as expected. Missing columns: Email. Nothing was imported."
+        );
+    }
+
+    #[test]
+    fn the_required_check_reports_a_file_without_any_mapped_column() {
+        // No * keys, and the wrong delimiter: the step must not fail, Column errors says it.
+        let params = checked(
+            r#"{"Name": "name", "Age": "age"}"#,
+            "",
+            ColumnCheck::Required,
+        );
+        assert_eq!(
+            mismatch(&table(&["Name;Age"], &[&["Ann;3"]]), &params),
+            "The columns of the file are not as expected. Missing columns: Name, Age. The file has the columns: Name;Age. Nothing was imported."
+        );
+    }
+
+    #[test]
+    fn the_exact_check_names_a_column_that_appears_twice() {
+        let params = checked(r#"{"Name": "name", "Age": "age"}"#, "", ColumnCheck::Exact);
+        for headers in [["Name", "Age", "Name"], ["Name", "Age", "Name*"]] {
+            assert_eq!(
+                mismatch(&table(&headers, &[&["Ann", "3", "Bob"]]), &params),
+                "The columns of the file are not as expected. Columns that appear more than once: Name. Nothing was imported."
+            );
+        }
+    }
+
+    #[test]
+    fn a_header_with_a_space_before_the_star_names_the_column() {
+        // A mapping key `Email *` is the column `Email`; a template header `Email *` is too.
+        for check in [ColumnCheck::Off, ColumnCheck::Required, ColumnCheck::Exact] {
+            let params = checked(r#"{"Email *": "email", "Name": "name"}"#, "", check);
+            let mut mock = Mock::new(vec![]);
+            run_with(
+                &table(&["Email *", "Name"], &[&["a@b.nl", "Ann"]]),
+                &params,
+                &mut mock,
+            )
+            .unwrap();
+            assert_eq!(
+                mock.mutations[0].1,
+                json!([{"email": "a@b.nl", "name": "Ann"}]),
+                "{check:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_header_that_is_exactly_the_column_name_is_read() {
+        let params = Params::new(options(r#"{"Name": "name"}"#)).unwrap();
+        let read = |headers: &[&str]| {
+            let mut mock = Mock::new(vec![]);
+            run_with(&table(headers, &[&["Ann", "3", "Bob"]]), &params, &mut mock).unwrap();
+            mock.mutations[0].1.clone()
+        };
+        // `Name` wins over a starred template column, before or after it.
+        assert_eq!(read(&["Name*", "Age", "Name"]), json!([{"name": "Bob"}]));
+        assert_eq!(read(&["Name", "Age", "Name*"]), json!([{"name": "Ann"}]));
+        // Without an exact `Name`, the first header that names the column.
+        assert_eq!(read(&["Name*", "Age", "Name *"]), json!([{"name": "Ann"}]));
+    }
+
+    #[test]
+    fn rows_with_the_same_new_unique_value_create_one_record() {
+        let mut options = options(r#"{"Email": "email", "Name": "name", "Age": "age"}"#);
+        options.update_mapping = r#"{"Email": "email", "Age": "age"}"#;
+        options.deduplicate = true;
+        options.unique_column = Some("Email");
+        let params = Params::new(options).unwrap();
+        let mut mock = Mock::new(vec![]);
+        let summary = run_with(
+            &table(
+                &["Email", "Name", "Age"],
+                &[
+                    &["new@x.nl", "Ann", "1"],
+                    &["other@x.nl", "Bob", "5"],
+                    &["new@x.nl", "Annie", "2"],
+                ],
+            ),
+            &params,
+            &mut mock,
+        )
+        .unwrap();
+        assert_eq!(
+            summary.text(),
+            "Records created: 2, records updated: 0; rows merged into an earlier row with the same \"Email\": 1"
+        );
+        // The later row's Update mapping values go on top: Age 2, the Name of the first row.
+        assert_eq!(
+            mock.mutations,
+            vec![(
+                "createManyPerson".into(),
+                json!([
+                    {"email": "new@x.nl", "name": "Ann", "age": "2"},
+                    {"email": "other@x.nl", "name": "Bob", "age": "5"},
+                ])
+            )]
+        );
+    }
+
+    #[test]
+    fn a_file_without_mapped_columns_is_listed_once_without_empty_headers() {
+        let params = checked(r#"{"Name": "name", "Age": "age"}"#, "", ColumnCheck::Exact);
+        assert_eq!(
+            mismatch(&table(&["Name;Age;", ""], &[&["Ann;3;", ""]]), &params),
+            "The columns of the file are not as expected. Missing columns: Name, Age. The file has the columns: Name;Age;. Nothing was imported."
+        );
+    }
+
+    #[test]
+    fn a_column_mismatch_comes_before_the_no_columns_error() {
+        let params = checked(r#"{"Name": "name"}"#, "", ColumnCheck::Mapped);
+        assert!(
+            mismatch(&table(&["Name;Age"], &[&["Ann;3"]]), &params)
+                .contains("Missing columns: Name.")
         );
     }
 

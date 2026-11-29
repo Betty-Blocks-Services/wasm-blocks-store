@@ -15,7 +15,7 @@ what that run did not cover.
 
 | Option | Notes |
 |---|---|
-| URL to the import file | An `https://` (or `http://`) URL. Spaces and other characters a URL may not contain (as in a file property URL with the file name in it) are percent-encoded. A `#` or `?` in a file name cannot be told apart from the URL's fragment or query and breaks the download. Up to 5 redirects are followed |
+| Import file | A Value option (allowed kinds `STRING` and `FILE`, WIT `betty-value`): a file, such as the file property of a record (`{"name": ..., "url": ...}`; its `url` is used), or the URL of a file as text (typed, or from an Expression step). A file turned into text is read as a file too. The URL must be `https://` (or `http://`). Spaces and other characters a URL may not contain (as in a file property URL with the file name in it) are percent-encoded. A `#` or `?` in a file name cannot be told apart from the URL's fragment or query and breaks the download. Up to 5 redirects are followed |
 | Import file type | CSV or Excel (values `csv`, `excel`, WIT `enum file-type`). Excel reads the first sheet of an xlsx, xlsm, xls or ods file |
 | Delimiter | Detect, `;`, `,`, `\|` or tab (values `auto`, `semicolon`, `comma`, `pipe`, `tab`, WIT `enum delimiter`). Detect counts each one in the header row and picks the most common one (`,` on a tie or when there is none). CSV only |
 | Import model | The model the records go into |
@@ -26,8 +26,9 @@ what that run did not cover.
 | Unique record identifier | The column (as in the Import mapping) that identifies a record. It must be mapped to a property, not a relation |
 | Unique record type | Text, Number, Decimal or Id (WIT `enum unique-type`): how the values are compared and sent in the lookup filter |
 | Update mapping for existing records | Like the Import mapping, used instead of it for updated records. Empty: updated records get the Import mapping |
-| Validate required columns | Off by default. When on, a missing `*` column fails the step before anything is written |
-| Result | `Records created: 10, records updated: 2`, followed by the number of skipped rows and of unmatched relation values when there are any |
+| Column check | Off (default), Required columns (`*` keys), All mapped columns (the Import mapping, and the Update mapping when Deduplicate records is on) or Exact match (all mapped columns, each once, and no other columns in the file). Values `off`, `required`, `mapped`, `exact`, WIT `enum column-check`. See "Catching a column mismatch" |
+| Column errors | Empty when the file passes the Column check. Otherwise a message for the user, e.g. `The columns of the file are not as expected. Missing columns: Email. Columns that are not expected: Mail. Nothing was imported.` |
+| Result | `Records created: 10, records updated: 2`, followed by the number of skipped rows and of unmatched relation values when there are any. On a column mismatch: `Records created: 0, records updated: 0` |
 
 ## Behaviour
 
@@ -54,9 +55,11 @@ what that run did not cover.
     (`dd-MM-yyyy` reads `1-2-2024`). An ISO date (`2024-01-31`, with or without a time) is accepted
     in any date column. An Excel date cell is used as it is, whatever the pattern.
   - An empty cell, or one with only spaces, is `null`.
-- **Missing columns:** a mapped column that is not in the file is left out of the records (not
-  set to `null`). If none of the Import mapping's columns is in the file, the step fails and lists
-  the file's columns, which usually means the wrong delimiter or a typo.
+- **Missing columns:** a mapped column that the Column check does not require (any column with the
+  check off, a column without `*` under Required) and that is not in the file is left out of the
+  records (not set to `null`). If none of the Import mapping's columns is in the file, the step
+  fails and lists the file's columns, which usually means the wrong delimiter or a typo; with the
+  Column check on, this is reported in Column errors instead.
 - **Relations** (`company.name`): the related model is assumed to have the name of the relation
   (`Company`), as in the ActionsJS step. The step looks up the records whose `name` is one of the
   file's values (200 values per request) and sets the relation to the id of the first match. A value
@@ -64,14 +67,47 @@ what that run did not cover.
   Give the column a `number` or `decimal` format when the related property is not text.
 - **Deduplication:** the existing records are looked up by the unique column's values (200 per
   request, as GraphQL variables, `in` for text, numbers and ids, `_or` of `eq` for decimals). Rows
-  with an empty unique value are skipped and counted in the Result. Two rows with the same new
-  value both create a record; two rows matching the same existing record both update it.
+  with an empty unique value are skipped and counted in the Result. Two rows matching the same
+  existing record both update it. Two rows with the same new value create one record: the later
+  row's values (by the Update mapping, or the Import mapping if that is empty) go on top of the
+  earlier row's, as if the rows were imported one by one, and the Result counts the merged rows.
 - **CSV:** UTF-8 (a byte order mark is removed), UTF-16 with a byte order mark, and Windows-1252
   for files that are not valid UTF-8 (what Excel's "CSV (comma delimited)" writes on Windows).
   Quoted values may hold delimiters, quotes (`""`) and line breaks. Header names are trimmed. Rows
   with only empty values are skipped. Row numbers in errors are the line numbers in the file.
 - **Requests:** every lookup page and every write chunk is one Data API request, towards the Data
   API's rate limit.
+
+### Catching a column mismatch
+
+With the Column check on, a file whose columns do not pass the check is not imported, and **the
+step does not fail**: it ends normally with the message in Column errors, and Result says
+`Records created: 0, records updated: 0`. An action cannot catch a failed step, so the mismatch is
+an output the builder can check.
+
+> **Add the Condition step below whenever the Column check is on.** Without it, an action whose
+> file has the wrong columns ends as if it succeeded: nothing is imported, and nobody is told.
+
+1. Add a Condition step after the import step that checks whether Column errors is empty.
+2. On the not-empty branch, return Column errors to the user (as the action's output, shown in an
+   alert on the page), or return your own text.
+
+The check runs on the header row before any row is converted or any request is sent. Column names
+are compared exactly (case and spaces inside the name count; spaces around it are trimmed), a
+column may be named with its `*` in the file (`Email*` or `Email *`, read like a mapping key; a
+header that is exactly `Email` wins over a starred one), and empty header cells (a trailing delimiter) are not
+counted as unexpected columns. Which columns are checked:
+
+- The Update mapping only counts when Deduplicate records is on, because only then is it read.
+- Under Required, the Unique record identifier's column is required too, with or without `*`.
+- When none of the Import mapping's columns is in the file (often the wrong Delimiter), every
+  column of the Import mapping is reported as missing, and the message lists the file's columns
+  (without empty headers) instead of listing them as unexpected.
+- Under Exact, a mapped column that appears more than once (`Name` twice, or `Name` and `Name*`)
+  is reported: only one would be read (the header that is exactly the name, otherwise the first).
+
+Each missing or unexpected column is named once, in mapping order and file order. Problems with the values themselves (a date that does not match its format) still
+fail the step.
 
 ### Differences from the ActionsJS step
 
@@ -83,6 +119,8 @@ what that run did not cover.
 - **Wrong values fail the step** instead of being imported as `null` or empty text (dates, numbers,
   decimals) or as `true` (checkbox: the ActionsJS step read any unknown text, `no` included, as
   `true`).
+- **Validate required columns is now the Column check**, which can also require every mapped
+  column or an exact match, and reports a mismatch in an output instead of failing the step.
 - **Mistakes in the options fail the step** before the download: a Format mapping key that is not a
   mapped column, an unknown format kind (the ActionsJS step read it as a date), `Time`/`Datetime`
   without a format, an invalid property name, Deduplicate on without a unique column.
@@ -99,8 +137,16 @@ what that run did not cover.
 - **More date letters** are read leniently (`d-M-yyyy` and `dd-MM-yyyy` read the same text), but only
   the letters listed above; date-fns knew more (`do`, `L`, `EEEE`, ...).
 - **Empty CSV values are `null`**, not empty text.
-- Option names are kebab-case (`file-url`, not `fileUrl`): an action that used the ActionsJS step has
+- Option names are kebab-case (`file`, not `fileUrl`): an action that used the ActionsJS step has
   to be configured again.
+
+## Known issue: an empty 500 with debug logging and a file property
+
+With debug logging on for the action and a file property in the Import file option, the action
+answers the caller with `{"errors": [{"extensions": {"runtime": "wasmcloud", "statusCode": 500},
+"message": ""}]}`, although the import ran completely and the action log shows no error. With debug
+logging off, or with the URL as text, the response is fine. Seen on a canvas on 2026-11-29; most
+likely the platform's debug logging of the file value, not the step (see the learnings log).
 
 ## Not tested yet
 
@@ -108,7 +154,15 @@ Confirmed in the first canvas run: downloading over `wasi:http` from a file prop
 spaces in it were encoded), the Import mapping as a Map, `createMany<Model>(input: $input)` and
 `upsertMany<Model>(input: $input)` through the host `request` function with the `helper-context`,
 the duplicate lookup query (which declares `$where: <Model>FilterInput`), and the Text Result.
+Confirmed on a canvas on 2026-11-29: a file property and a URL as text in the Import file option.
 Still to check:
+
+- **An action input variable of kind File** (a file uploaded in a form, not stored in a record) as
+  the Import file: if it holds a reference rather than a URL, the step cannot download it and says
+  the Import file is not a file with a url.
+- **The Column check and the two outputs** (record return `import-result` with `result` and
+  `column-errors`, the first written `%result` in the WIT because `result` is a WIT keyword): that
+  both outputs bind on the canvas, and that a Condition step on an empty Column errors works.
 
 - **The relation input**: a plain id, and `{}` for no match, as in the ActionsJS step.
 - **Default mapping values** for checkbox, number and relation properties: if a Map value typed as

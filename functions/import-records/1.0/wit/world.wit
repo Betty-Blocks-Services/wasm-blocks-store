@@ -2,7 +2,7 @@ package betty-blocks:import-records@1.0.0;
 
 interface import-records {
     use betty-blocks-types:data-api/data-api@3.0.0.{helper-context};
-    use betty-blocks-types:types/types@3.0.0.{betty-model};
+    use betty-blocks-types:types/types@3.0.0.{betty-model, betty-value};
 
     // Map options arrive as a JSON string.
     type json-string = string;
@@ -32,11 +32,31 @@ interface import-records {
         id,
     }
 
+    // Which columns must be in the file. `required`: the columns whose key ends in `*`.
+    // `mapped`: every column of the Import and Update mapping. `exact`: every mapped column, and
+    // no other columns in the file.
+    enum column-check {
+        off,
+        required,
+        mapped,
+        exact,
+    }
+
+    // The outputs: field names match the Output option names in function.json. Plain strings,
+    // never option<string> (an option in an output fails at execution).
+    record import-result {
+        // The summary of what was written (all zero when the columns do not match).
+        %result: string,
+        // Empty when the columns match. Otherwise a message for the user; nothing was imported.
+        column-errors: string,
+    }
+
     // Parameter names match the option names in function.json one-to-one (bb functions validate
     // does not check this). `helper-context` is injected by the platform and is not an option.
     import-records: func(
         helper-context: helper-context,
-        file-url: string,
+        // A Value option: a file (`{"name", "url"}`) or text (a URL), as JSON.
+        file: betty-value,
         file-type: file-type,
         delimiter: delimiter,
         model: betty-model,
@@ -47,8 +67,8 @@ interface import-records {
         unique-column: option<string>,
         unique-type: unique-type,
         update-mapping: json-string,
-        validate-required-columns: option<bool>,
-    ) -> result<string, string>;
+        column-check: column-check,
+    ) -> result<import-result, string>;
 }
 
 world import-records-world {

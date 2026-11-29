@@ -1,21 +1,54 @@
 //! Downloads the import file over `wasi:http`.
 
+use serde_json::Value;
 use waki::Client;
 
 const MAX_REDIRECTS: usize = 5;
 
-/// Checks the URL before anything else runs: it must be an http(s) URL.
-pub fn check_url(url: &str) -> Result<&str, String> {
+/// The URL of the Import file option, a Value option (`betty-value`, JSON) that takes a file or
+/// text. A file arrives as `{"name": ..., "url": ...}` (the shape the native Send Mail step reads
+/// from a file property) and gives its `url`. Text is a URL, as a JSON string or as it is. Checked
+/// before anything else runs: it must be an http(s) URL.
+pub fn file_url(value: &str) -> Result<String, String> {
+    let url = match serde_json::from_str::<Value>(value.trim()) {
+        Ok(Value::Object(file)) => url_of_file(&file)?,
+        // A file turned into text (e.g. by an Expression step) is read as a file too.
+        Ok(Value::String(text)) => match serde_json::from_str::<Value>(text.trim()) {
+            Ok(Value::Object(file)) => url_of_file(&file)?,
+            _ => text,
+        },
+        Ok(Value::Null) => String::new(),
+        Ok(_) => {
+            return Err(String::from(
+                "The Import file must be a file (e.g. a file property) or the URL of a file",
+            ));
+        }
+        // Not JSON: the URL as it was typed.
+        Err(_) => value.to_string(),
+    };
+    check_url(&url).map(str::to_string)
+}
+
+fn url_of_file(file: &serde_json::Map<String, Value>) -> Result<String, String> {
+    match file.get("url").and_then(Value::as_str) {
+        Some(url) if !url.trim().is_empty() => Ok(url.to_string()),
+        _ => Err(String::from(
+            "The Import file has no url: select a file property of a record that has a file, or the URL of a file",
+        )),
+    }
+}
+
+fn check_url(url: &str) -> Result<&str, String> {
     let url = url.trim();
     if url.is_empty() {
         return Err(String::from(
-            "The URL to the import file is empty: use the URL of a file, e.g. the url of a file property",
+            "The Import file is empty: select a file (e.g. a file property) or fill in the URL of a file",
         ));
     }
     let lower = url.to_ascii_lowercase();
     if !lower.starts_with("https://") && !lower.starts_with("http://") {
         return Err(String::from(
-            "The URL to the import file must start with https:// (or http://)",
+            "The Import file is not a file with a url or a URL starting with https:// (or http://)",
         ));
     }
     Ok(url)
@@ -117,6 +150,52 @@ mod tests {
         assert!(check_url("").is_err());
         assert!(check_url("ftp://x").is_err());
         assert!(check_url("/public/a.csv").is_err());
+    }
+
+    #[test]
+    fn a_file_gives_its_url_and_text_is_the_url() {
+        let url = "https://x.nl/assets/files/My import.csv";
+        // A file (property).
+        assert_eq!(
+            file_url(
+                r#"{"name": "My import.csv", "url": "https://x.nl/assets/files/My import.csv"}"#
+            )
+            .unwrap(),
+            url
+        );
+        // A file turned into text.
+        assert_eq!(
+            file_url(
+                r#""{\"name\": \"a\", \"url\": \"https://x.nl/assets/files/My import.csv\"}""#
+            )
+            .unwrap(),
+            url
+        );
+        // Text, as a JSON string or as it was typed.
+        assert_eq!(
+            file_url(r#"" https://x.nl/assets/files/My import.csv ""#).unwrap(),
+            url
+        );
+        assert_eq!(file_url(url).unwrap(), url);
+
+        assert!(
+            file_url(r#"{"name": "a.csv", "url": ""}"#)
+                .unwrap_err()
+                .contains("has no url")
+        );
+        assert!(
+            file_url(r#"{"name": "a.csv"}"#)
+                .unwrap_err()
+                .contains("has no url")
+        );
+        assert!(file_url("null").unwrap_err().contains("is empty"));
+        assert!(file_url(r#""""#).unwrap_err().contains("is empty"));
+        assert!(file_url("12").unwrap_err().contains("must be a file"));
+        assert!(
+            file_url(r#""a-file-reference""#)
+                .unwrap_err()
+                .contains("https://")
+        );
     }
 
     #[test]

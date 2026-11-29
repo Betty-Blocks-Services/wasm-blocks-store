@@ -9,14 +9,15 @@
   "options": [
     {
       "meta": {
-        "type": "Text",
+        "type": "Value",
+        "allowedKinds": ["STRING", "FILE"],
         "validations": {
           "required": true
         }
       },
-      "name": "file-url",
-      "label": "URL to the import file",
-      "info": "A public URL, or the url of a file property (e.g. from an Expression step). The step downloads the file from this URL."
+      "name": "file",
+      "label": "Import file",
+      "info": "A file (e.g. the file property of a record), or the URL of a file as text. The step downloads the file from its URL."
     },
     {
       "meta": {
@@ -136,12 +137,32 @@
     },
     {
       "meta": {
-        "type": "Boolean",
-        "default": false
+        "type": "Select",
+        "default": "off",
+        "values": [
+          { "label": "Off", "value": "off" },
+          { "label": "Required columns (KEY ends with *)", "value": "required" },
+          { "label": "All mapped columns", "value": "mapped" },
+          { "label": "Exact match (no other columns)", "value": "exact" }
+        ],
+        "validations": {
+          "required": true
+        }
       },
-      "name": "validate-required-columns",
-      "label": "Validate required columns",
-      "info": "When on, the step fails before importing anything if a column whose KEY ends with * is not in the file."
+      "name": "column-check",
+      "label": "Column check",
+      "info": "Which mapped columns must be in the file. When on, a mismatch does NOT fail the step: nothing is imported and only Column errors says so, so add a Condition step. Off: a file without any mapped column fails."
+    },
+    {
+      "meta": {
+        "type": "Output",
+        "output": {
+          "type": "Text"
+        }
+      },
+      "name": "column-errors",
+      "label": "Column errors",
+      "info": "Empty when the file's columns pass the Column check. Otherwise a message for the user naming the missing and unexpected columns. Check it with a Condition step."
     },
     {
       "meta": {
@@ -155,7 +176,7 @@
       },
       "name": "result",
       "label": "Result",
-      "info": "How many records were created and updated, e.g. Records created: 10, records updated: 2."
+      "info": "How many records were created and updated, e.g. Records created: 10, records updated: 2. On a column mismatch: Records created: 0, records updated: 0."
     }
   ],
   "yields": "NONE"

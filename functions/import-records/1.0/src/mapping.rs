@@ -192,7 +192,8 @@ pub enum Target {
 pub struct MappedColumn {
     /// The column name in the file, without a trailing `*`.
     pub column: String,
-    /// The key ended in `*`: the column must be in the file when Validate required columns is on.
+    /// The key ended in `*`: the column must be in the file when the Column check is Required
+    /// (Mapped and Exact require every mapped column anyway).
     pub required: bool,
     pub target: Target,
 }

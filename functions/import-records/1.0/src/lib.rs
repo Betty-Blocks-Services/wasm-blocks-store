@@ -26,11 +26,12 @@ mod mapping;
 mod read;
 
 use crate::bindings::betty_blocks_types::data_api::data_api::{HelperContext, request};
-use crate::bindings::betty_blocks_types::types::types::BettyModel;
+use crate::bindings::betty_blocks_types::types::types::{BettyModel, BettyValue};
 use crate::bindings::exports::betty_blocks::import_records::import_records::{
-    Delimiter, FileType, Guest, JsonString, UniqueType as WitUniqueType,
+    ColumnCheck as WitColumnCheck, Delimiter, FileType, Guest, ImportResult, JsonString,
+    UniqueType as WitUniqueType,
 };
-use crate::import::{Options, Params, UniqueType};
+use crate::import::{ColumnCheck, Options, Outcome, Params, UniqueType};
 
 struct ImportRecords;
 
@@ -38,7 +39,7 @@ impl Guest for ImportRecords {
     #[allow(clippy::too_many_arguments)]
     fn import_records(
         helper_context: HelperContext,
-        file_url: String,
+        file: BettyValue,
         file_type: FileType,
         delimiter: Delimiter,
         model: BettyModel,
@@ -49,9 +50,9 @@ impl Guest for ImportRecords {
         unique_column: Option<String>,
         unique_type: WitUniqueType,
         update_mapping: JsonString,
-        validate_required_columns: Option<bool>,
-    ) -> Result<String, String> {
-        let url = download::check_url(&file_url)?;
+        column_check: WitColumnCheck,
+    ) -> Result<ImportResult, String> {
+        let url = download::file_url(&file)?;
         let params = Params::new(Options {
             model: &model.name,
             import_mapping: &import_mapping,
@@ -66,10 +67,15 @@ impl Guest for ImportRecords {
                 WitUniqueType::Id => UniqueType::Id,
             },
             update_mapping: &update_mapping,
-            validate_required: validate_required_columns.unwrap_or(false),
+            column_check: match column_check {
+                WitColumnCheck::Off => ColumnCheck::Off,
+                WitColumnCheck::Required => ColumnCheck::Required,
+                WitColumnCheck::Mapped => ColumnCheck::Mapped,
+                WitColumnCheck::Exact => ColumnCheck::Exact,
+            },
         })?;
 
-        let bytes = download::download(url)?;
+        let bytes = download::download(&url)?;
         let table = match file_type {
             FileType::Csv => read::read_csv(
                 &bytes,
@@ -84,9 +90,20 @@ impl Guest for ImportRecords {
             FileType::Excel => read::read_excel(bytes)?,
         };
 
-        let summary = import::run(&table, &params, &mut |query, variables| {
+        let outcome = import::run(&table, &params, &mut |query, variables| {
             request(&helper_context, query, variables)
         })?;
-        Ok(summary.text())
+        Ok(match outcome {
+            Outcome::Imported(summary) => ImportResult {
+                result: summary.text(),
+                column_errors: String::new(),
+            },
+            // Not an error: a failed step cannot be caught in an action, an output can be checked.
+            // Result stays the summary of what was written: nothing.
+            Outcome::ColumnMismatch(message) => ImportResult {
+                result: import::Summary::default().text(),
+                column_errors: message,
+            },
+        })
     }
 }

@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use bindings::betty_blocks_types::data_api::data_api::HelperContext;
 use bindings::betty_blocks_types::types::types::BettyModel;
 use bindings::exports::betty_blocks::import_records::import_records::{
-    Delimiter, FileType, UniqueType,
+    ColumnCheck, Delimiter, FileType, ImportResult, UniqueType,
 };
 use serde_json::{Value, json};
 use wasmtime_testing_helper::http::hyper;
@@ -31,14 +31,14 @@ fn helper_context() -> HelperContext {
 }
 
 struct Run {
-    result: Result<String, String>,
+    result: Result<ImportResult, String>,
     requests: Vec<(String, Value)>,
 }
 
 /// Imports `file` (served with HTTP `status`, from a URL with spaces, as a file property URL can
 /// have) into Person, deduplicating on Email. The Data API has
 /// one Person, with the email `ann@x.nl` and id 41.
-fn run(status: u16, file: &'static str, deduplicate: bool) -> Run {
+fn run(status: u16, file: &'static str, deduplicate: bool, column_check: ColumnCheck) -> Run {
     let requests = Arc::new(Mutex::new(Vec::new()));
 
     let mut harness = bindings::harness();
@@ -85,7 +85,10 @@ fn run(status: u16, file: &'static str, deduplicate: bool) -> Run {
         .call_import_records(
             &mut component.store,
             &helper_context(),
-            &String::from("https://files.example/files/people import"),
+            // A file property, as the Value option passes it.
+            &String::from(
+                r#"{"name": "people import", "url": "https://files.example/files/people import"}"#,
+            ),
             FileType::Csv,
             Delimiter::Auto,
             &BettyModel {
@@ -98,7 +101,7 @@ fn run(status: u16, file: &'static str, deduplicate: bool) -> Run {
             Some("Email"),
             UniqueType::Text,
             &String::from("null"),
-            Some(true),
+            column_check,
         )
         .expect("the component call traps");
 
@@ -108,12 +111,16 @@ fn run(status: u16, file: &'static str, deduplicate: bool) -> Run {
 
 #[test]
 fn downloads_the_file_and_creates_and_updates_records() {
-    let run = run(200, "Email;Age\nann@x.nl;31\nbob@x.nl;40\n", true);
-
-    assert_eq!(
-        run.result,
-        Ok(String::from("Records created: 1, records updated: 1"))
+    let run = run(
+        200,
+        "Email;Age\nann@x.nl;31\nbob@x.nl;40\n",
+        true,
+        ColumnCheck::Exact,
     );
+
+    let result = run.result.unwrap();
+    assert_eq!(result.result, "Records created: 1, records updated: 1");
+    assert_eq!(result.column_errors, "");
     assert_eq!(run.requests.len(), 3, "{:?}", run.requests);
     assert_eq!(
         run.requests[0].1,
@@ -137,7 +144,7 @@ fn downloads_the_file_and_creates_and_updates_records() {
 
 #[test]
 fn a_failed_download_is_reported_and_nothing_is_written() {
-    let run = run(403, "Forbidden", false);
+    let run = run(403, "Forbidden", false, ColumnCheck::Off);
 
     let error = run.result.unwrap_err();
     assert!(error.contains("HTTP 403"), "{error}");
@@ -145,14 +152,87 @@ fn a_failed_download_is_reported_and_nothing_is_written() {
 }
 
 #[test]
-fn a_missing_required_column_is_reported_and_nothing_is_written() {
-    let run = run(200, "Name;Age\nAnn;31\n", false);
+fn a_column_mismatch_is_an_output_not_a_failure_and_nothing_is_written() {
+    let run = run(200, "Name;Age\nAnn;31\n", false, ColumnCheck::Exact);
 
-    assert_eq!(
-        run.result,
-        Err(String::from(
-            "Required columns are missing from the file: Email. Nothing was imported"
-        ))
-    );
+    let message = "The columns of the file are not as expected. Missing columns: Email. Columns that are not expected: Name. Nothing was imported.";
+    let result = run
+        .result
+        .expect("a column mismatch does not fail the step");
+    assert_eq!(result.column_errors, message);
+    assert_eq!(result.result, "Records created: 0, records updated: 0");
     assert!(run.requests.is_empty());
+}
+
+#[test]
+fn a_belongs_to_relation_is_looked_up_and_set_to_the_related_id() {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mut harness = bindings::harness();
+    harness.stub_http_handler(Ok(hyper::Response::builder()
+        .status(200)
+        .body("Name;Department\nAnn;Services\n")
+        .unwrap()));
+    let seen = Arc::clone(&requests);
+    harness.mock(
+        DATA_API,
+        "request",
+        move |_context, (_helper, query, variables): (HelperContext, String, String)| {
+            let variables: Value = serde_json::from_str(&variables).unwrap();
+            seen.lock()
+                .unwrap()
+                .push((query.clone(), variables.clone()));
+            let body = if query.starts_with("query") {
+                json!({"data": {"allDepartment": {"totalCount": 1, "results": [{"id": 7, "name": "Services"}]}}})
+            } else {
+                json!({"data": {"createManyActor": [{"id": 1}]}})
+            };
+            Ok((Ok::<String, String>(body.to_string()),))
+        },
+    );
+
+    let mut component = bindings::instantiate(harness);
+    let result = component
+        .component
+        .betty_blocks_import_records_import_records()
+        .call_import_records(
+            &mut component.store,
+            &helper_context(),
+            // A URL as text, as the Value option passes it.
+            &String::from(r#""https://files.example/actors.csv""#),
+            FileType::Csv,
+            Delimiter::Auto,
+            &BettyModel {
+                name: String::from("Actor"),
+            },
+            &String::from(r#"{"Name": "name", "Department": "department.name"}"#),
+            &String::from(""),
+            &String::from(""),
+            Some(false),
+            None,
+            UniqueType::Text,
+            &String::from(""),
+            ColumnCheck::Off,
+        )
+        .expect("the component call traps");
+
+    let result = result.unwrap();
+    assert_eq!(result.result, "Records created: 1, records updated: 0");
+    assert_eq!(result.column_errors, "");
+    let requests = requests.lock().unwrap().clone();
+    assert_eq!(
+        requests[0],
+        (
+            String::from(
+                "query($where: DepartmentFilterInput) { allDepartment(where: $where, skip: 0, take: 200) { results { id name } totalCount } }"
+            ),
+            json!({"where": {"name": {"in": ["Services"]}}})
+        )
+    );
+    assert_eq!(
+        requests[1],
+        (
+            String::from("mutation { createManyActor(input: $input) { id } }"),
+            json!({"input": [{"name": "Ann", "department": 7}]})
+        )
+    );
 }

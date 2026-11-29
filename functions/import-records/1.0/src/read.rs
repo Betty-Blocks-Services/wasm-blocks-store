@@ -34,13 +34,6 @@ pub struct Table {
     pub rows: Vec<Row>,
 }
 
-impl Table {
-    /// The index of a column by its name. The first column with that name wins.
-    pub fn column(&self, name: &str) -> Option<usize> {
-        self.headers.iter().position(|header| header == name)
-    }
-}
-
 /// The start of a zip file (xlsx, ods) and of an old binary Office file (xls).
 fn looks_like_excel(bytes: &[u8]) -> bool {
     bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0])
