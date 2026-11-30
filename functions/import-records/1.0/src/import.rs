@@ -13,8 +13,15 @@ use crate::format::{self, Format, MatchKind};
 use crate::mapping::{self, MappedColumn, Target};
 use crate::read::Table;
 
-/// The most records the Data API returns per request.
-pub const PAGE_SIZE: usize = 200;
+/// The values looked up, and the records asked for, per request. The Data API accepted at most 200
+/// records per request when this step was written (developer learnings log, 2026-10-08); it is
+/// reported to accept 5000 now, which takes far fewer requests. When a request with this many
+/// fails, it is repeated with [`FALLBACK_PAGE_SIZE`], and so are the lookups after it (as in
+/// export-records).
+pub const PAGE_SIZE: usize = 5000;
+/// The page size after a request with [`PAGE_SIZE`] failed: a `take` the Data API refuses, or a
+/// query over the 5 s query timeout.
+pub const FALLBACK_PAGE_SIZE: usize = 200;
 /// The most records sent in one createMany or upsertMany request.
 pub const WRITE_CHUNK: usize = 500;
 
@@ -410,7 +417,8 @@ fn import(table: &Table, params: &Params, request: Request) -> Result<Summary, S
         rows.push((row.number, values));
     }
 
-    let lookups = look_up_relations(params, &rows, request)?;
+    let mut page_size = PAGE_SIZE;
+    let lookups = look_up_relations(params, &rows, request, &mut page_size)?;
 
     let mut summary = Summary::default();
     let mut creates: Vec<(usize, Map<String, Value>)> = Vec::new();
@@ -429,7 +437,14 @@ fn import(table: &Table, params: &Params, request: Request) -> Result<Summary, S
     let existing = match &params.dedup {
         Some((column, kind)) => {
             summary.unique_column = column.clone();
-            Some(look_up_existing(params, column, *kind, &rows, request)?)
+            Some(look_up_existing(
+                params,
+                column,
+                *kind,
+                &rows,
+                request,
+                &mut page_size,
+            )?)
         }
         None => None,
     };
@@ -590,6 +605,7 @@ fn look_up_relations(
     params: &Params,
     rows: &[(usize, RowValues)],
     request: Request,
+    page_size: &mut usize,
 ) -> Result<Lookups, String> {
     let mut lookups = Lookups::new();
     let mut done: Vec<(String, String)> = Vec::new();
@@ -615,7 +631,7 @@ fn look_up_relations(
             }
         }
         let pair = (model.clone(), property.clone());
-        let found = fetch_matches(request, model, property, kind, &values)?;
+        let found = fetch_matches(request, model, property, kind, &values, page_size)?;
         if done.contains(&pair) {
             lookups.entry(pair).or_default().extend(found);
         } else {
@@ -632,6 +648,7 @@ fn look_up_existing(
     kind: UniqueType,
     rows: &[(usize, RowValues)],
     request: Request,
+    page_size: &mut usize,
 ) -> Result<HashMap<String, Value>, String> {
     let Some(Target::Property(property)) = params
         .import
@@ -655,69 +672,100 @@ fn look_up_existing(
             values.push((key, filter));
         }
     }
-    fetch_matches(request, &params.model, property, kind.match_kind(), &values)
+    fetch_matches(
+        request,
+        &params.model,
+        property,
+        kind.match_kind(),
+        &values,
+        page_size,
+    )
 }
 
 /// The id of the record of `model` whose `property` has each value, keyed by `match_key`. When
-/// several records have the same value, the first one returned wins.
+/// several records have the same value, the first one returned wins. Asks for `page_size` values
+/// and records per request, and lowers it to [`FALLBACK_PAGE_SIZE`] for good when such a request
+/// fails.
 fn fetch_matches(
     request: Request,
     model: &str,
     property: &str,
     kind: MatchKind,
     values: &[(String, Value)],
+    page_size: &mut usize,
 ) -> Result<HashMap<String, Value>, String> {
     let mut matches = HashMap::new();
-    let field = format!("all{model}");
-    for chunk in values.chunks(PAGE_SIZE) {
-        let filters: Vec<Value> = chunk.iter().map(|(_, value)| value.clone()).collect();
-        let mut condition = Map::new();
-        // As in the ActionsJS step, decimals are matched with `eq` one by one, not with `in`.
-        let filter = if kind == MatchKind::Decimal {
-            let alternatives: Vec<Value> = filters
-                .into_iter()
-                .map(|value| {
-                    let mut single = Map::new();
-                    single.insert(property.to_string(), json!({ "eq": value }));
-                    Value::Object(single)
-                })
-                .collect();
-            json!({ "_or": alternatives })
-        } else {
-            condition.insert(property.to_string(), json!({ "in": filters }));
-            Value::Object(condition)
-        };
-        let variables = json!({ "where": filter }).to_string();
-
-        let mut skip = 0;
-        loop {
-            let query = format!(
-                "query($where: {model}FilterInput) {{ {field}(where: $where, skip: {skip}, take: {PAGE_SIZE}) {{ results {{ id {property} }} totalCount }} }}"
-            );
-            let response = request(&query, &variables).map_err(|error| {
-                format!(
-                    "Looking up {model} records by {property} failed: {}. Nothing was imported",
-                    host_error_message(&error)
-                )
-            })?;
-            let (records, total) = read_page(&response, &field)
-                .map_err(|error| format!("{error}. Nothing was imported"))?;
-            let count = records.len();
-            for record in records {
-                let key = record
-                    .get(property)
-                    .and_then(|value| format::match_key(value, kind));
-                if let (Some(key), Some(id)) = (key, record.get("id")) {
-                    matches.entry(key).or_insert_with(|| id.clone());
-                }
-            }
-            skip += count;
-            if count == 0 || total.is_none_or(|total| skip as u64 >= total) {
-                break;
-            }
+    let mut start = 0;
+    while start < values.len() {
+        let size = *page_size;
+        let chunk = &values[start..values.len().min(start + size)];
+        match fetch_chunk(request, model, property, kind, chunk, size, &mut matches) {
+            Ok(()) => start += chunk.len(),
+            // The chunk is asked again in smaller pages; what it found so far is the same again.
+            Err(_) if size > FALLBACK_PAGE_SIZE => *page_size = FALLBACK_PAGE_SIZE,
+            Err(error) => return Err(error),
         }
     }
     Ok(matches)
+}
+
+/// Looks up the records for one chunk of values, `size` records per request.
+fn fetch_chunk(
+    request: Request,
+    model: &str,
+    property: &str,
+    kind: MatchKind,
+    chunk: &[(String, Value)],
+    size: usize,
+    matches: &mut HashMap<String, Value>,
+) -> Result<(), String> {
+    let field = format!("all{model}");
+    let filters: Vec<Value> = chunk.iter().map(|(_, value)| value.clone()).collect();
+    let mut condition = Map::new();
+    // As in the ActionsJS step, decimals are matched with `eq` one by one, not with `in`.
+    let filter = if kind == MatchKind::Decimal {
+        let alternatives: Vec<Value> = filters
+            .into_iter()
+            .map(|value| {
+                let mut single = Map::new();
+                single.insert(property.to_string(), json!({ "eq": value }));
+                Value::Object(single)
+            })
+            .collect();
+        json!({ "_or": alternatives })
+    } else {
+        condition.insert(property.to_string(), json!({ "in": filters }));
+        Value::Object(condition)
+    };
+    let variables = json!({ "where": filter }).to_string();
+
+    let mut skip = 0;
+    loop {
+        let query = format!(
+            "query($where: {model}FilterInput) {{ {field}(where: $where, skip: {skip}, take: {size}) {{ results {{ id {property} }} totalCount }} }}"
+        );
+        let response = request(&query, &variables).map_err(|error| {
+            format!(
+                "Looking up {model} records by {property} failed: {}. Nothing was imported",
+                host_error_message(&error)
+            )
+        })?;
+        let (records, total) = read_page(&response, &field)
+            .map_err(|error| format!("{error}. Nothing was imported"))?;
+        let count = records.len();
+        for record in records {
+            let key = record
+                .get(property)
+                .and_then(|value| format::match_key(value, kind));
+            if let (Some(key), Some(id)) = (key, record.get("id")) {
+                matches.entry(key).or_insert_with(|| id.clone());
+            }
+        }
+        skip += count;
+        if count == 0 || total.is_none_or(|total| skip as u64 >= total) {
+            return Ok(());
+        }
+    }
 }
 
 fn write(
@@ -864,6 +912,8 @@ mod tests {
         mutations: Vec<(String, Value)>,
         queries: Vec<(String, Value)>,
         fail_mutation: Option<&'static str>,
+        /// A larger `take` is refused, as the Data API did with more than 200 (2026-10-08).
+        max_take: Option<usize>,
     }
 
     impl Mock {
@@ -873,6 +923,7 @@ mod tests {
                 mutations: Vec::new(),
                 queries: Vec::new(),
                 fail_mutation: None,
+                max_take: None,
             }
         }
 
@@ -890,6 +941,15 @@ mod tests {
                 return Ok(json!({ "data": { name: ids } }).to_string());
             }
             self.queries.push((query.to_string(), variables.clone()));
+            let take: usize = query
+                .split("take: ")
+                .nth(1)
+                .and_then(|rest| rest.split(')').next())
+                .and_then(|take| take.parse().ok())
+                .unwrap();
+            if self.max_take.is_some_and(|max| take > max) {
+                return Err(r#"{"errors":[{"message":"unsupported request"}]}"#.into());
+            }
             let model = query
                 .split("FilterInput")
                 .next()
@@ -1362,7 +1422,7 @@ mod tests {
         assert_eq!(
             mock.queries,
             vec![(
-                "query($where: CompanyFilterInput) { allCompany(where: $where, skip: 0, take: 200) { results { id legalName } totalCount } }".into(),
+                "query($where: CompanyFilterInput) { allCompany(where: $where, skip: 0, take: 5000) { results { id legalName } totalCount } }".into(),
                 json!({"where": {"legalName": {"in": ["Acme", "Nope"]}}})
             )]
         );
@@ -1375,6 +1435,43 @@ mod tests {
                 {"name": "Di", "company": 7},
             ])
         );
+    }
+
+    #[test]
+    fn lookups_ask_for_5000_and_fall_back_to_200_when_that_is_refused() {
+        let mut options = options(r#"{"Email": "email"}"#);
+        options.deduplicate = true;
+        options.unique_column = Some("Email");
+        let params = Params::new(options).unwrap();
+        let emails: Vec<String> = (0..250).map(|n| format!("p{n}@x.nl")).collect();
+        let rows: Vec<Vec<&str>> = emails.iter().map(|email| vec![email.as_str()]).collect();
+        let rows: Vec<&[&str]> = rows.iter().map(|row| row.as_slice()).collect();
+        let file = table(&["Email"], &rows);
+        let existing = || vec![("Person", json!({"id": 41, "email": "p220@x.nl"}))];
+
+        // Accepted: one request for all 250 values.
+        let mut mock = Mock::new(existing());
+        let summary = run_with(&file, &params, &mut mock).unwrap();
+        assert_eq!(summary.updated, 1);
+        assert_eq!(mock.queries.len(), 1);
+        assert!(mock.queries[0].0.contains("take: 5000"));
+
+        // Refused: the same values again in requests of 200, and the import still runs.
+        let mut mock = Mock::new(existing());
+        mock.max_take = Some(200);
+        let summary = run_with(&file, &params, &mut mock).unwrap();
+        assert_eq!((summary.created, summary.updated), (249, 1));
+        let asked: Vec<(bool, usize)> = mock
+            .queries
+            .iter()
+            .map(|(query, variables)| {
+                (
+                    query.contains("take: 5000"),
+                    variables["where"]["email"]["in"].as_array().unwrap().len(),
+                )
+            })
+            .collect();
+        assert_eq!(asked, [(true, 250), (false, 200), (false, 50)]);
     }
 
     #[test]

@@ -65,11 +65,11 @@ what that run did not cover.
   Column check on, this is reported in Column errors instead.
 - **Relations** (`company.name`): the related model is assumed to have the name of the relation
   (`Company`), as in the ActionsJS step. The step looks up the records whose `name` is one of the
-  file's values (200 values per request) and sets the relation to the id of the first match. Text
-  is matched without the spaces around it (`Acme ` finds `Acme`). A value
-  without a match sets the relation to `{}`, as the ActionsJS step did, and is counted in the Result.
+  file's values (5000 values per request, see Requests) and sets the relation to the id of the
+  first match. Text is matched without the spaces around it (`Acme ` finds `Acme`). A value without
+  a match sets the relation to `{}`, as the ActionsJS step did, and is counted in the Result.
   Give the column a `number` or `decimal` format when the related property is not text.
-- **Deduplication:** the existing records are looked up by the unique column's values (200 per
+- **Deduplication:** the existing records are looked up by the unique column's values (5000 per
   request, as GraphQL variables, `in` for text, numbers and ids, `_or` of `eq` for decimals). Rows
   with an empty unique value are skipped and counted in the Result. A text value is matched, and
   stored, without the spaces around it (`ann@x.nl ` updates `ann@x.nl`). Rows with the same value
@@ -84,7 +84,10 @@ what that run did not cover.
 - **Download:** files over 100 MB are refused. The connection times out after 30 seconds; a
   server that connects but never sends the file is stopped only by the action's own time limit.
 - **Requests:** every lookup page and every write chunk is one Data API request, towards the Data
-  API's rate limit.
+  API's rate limit. Lookups ask for 5000 values and records per request. The Data API accepted at
+  most 200 per request when this step was written, and is reported to accept 5000 now (not verified
+  here). When a request with 5000 fails (a `take` that is refused, or a query over the 5 s query
+  timeout), it is asked again with 200, and the rest of the import uses 200, as in export-records.
 
 ### Catching a column mismatch
 
