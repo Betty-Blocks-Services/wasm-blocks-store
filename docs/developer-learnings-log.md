@@ -8,6 +8,20 @@ Each entry: the fact, how it was found, and where it should eventually land in t
 
 ---
 
+## `import-records` timings: about 0.25 s per `createMany` of 500 records; 5,000 rows with deduplication took 23 s (2026-11-30)
+
+**Fact:** on a canvas, `import-records` 1.0 imported 5,000 rows without deduplication in 2.7 to 3 seconds and 50,000 rows in 25 seconds. The step writes in requests of 500 records (`createMany<Model>`), so that is about 0.25 s per request, and the time grows with the number of rows. 5,000 rows with deduplication on took 23 seconds: one lookup of 5000 values (or, if the Data API refuses 5000, 26 lookups of 200), then requests of 500 creates and 500 upserts.
+
+**How found:** canvas runs with the action's run time.
+
+**Why it matters:** a step with 50,000 creates stays well under the 10-minute action limit. The deduplication run is about 8 times slower for the same rows; whether that is the lookup or `upsertMany` being slower than `createMany` was not measured, so do not assume either.
+
+**Where this lands:** `import-records/1.0/README.md`, and the crash course's section on Data API throughput.
+
+**Status:** measured on a canvas, 2026-11-30; the cause of the deduplication time is open.
+
+---
+
 ## An optional Property option with nothing selected arrives as `null`: declare it `option<list<betty-property-path>>`, not `list<...>` (2026-11-30)
 
 **Fact:** `import-records` 1.0 has a Property option (`"type": "Property", "model": "model"`, not required) typed `list<betty-property-path>` in the WIT, the type native Upsert uses for its required Unique By option. With a property selected, the step got a list with that property's `name` and `kind`, and deduplication worked for an email property and for the id property (the id can be selected in the Property option). With **no property selected**, the action failed before the step ran:

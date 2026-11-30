@@ -82,6 +82,10 @@ what that run did not cover.
   with only empty values are skipped. Row numbers in errors are the line numbers in the file.
 - **Download:** files over 100 MB are refused. The connection times out after 30 seconds; a
   server that connects but never sends the file is stopped only by the action's own time limit.
+- **Speed** (canvas, 2026-11-30): 5,000 rows without deduplication in about 3 seconds, 50,000 rows
+  in 25 seconds (about 0.25 s per request of 500 creates); 5,000 rows with deduplication in 23
+  seconds. Which part of the deduplication run took the time (the lookup, or upserts against
+  creates) was not measured.
 - **Requests:** every lookup page and every write chunk is one Data API request, towards the Data
   API's rate limit. Lookups ask for 5000 values and records per request. The Data API accepted at
   most 200 per request when this step was written, and is reported to accept 5000 now (not verified
@@ -172,10 +176,10 @@ Still to check:
 
 - **The Unique property option** with no property selected: the platform passes `null`, which
   failed the action as long as the parameter was a plain `list<betty-property-path>` (`can't access
-  property "length", vec26 is null`, 2026-11-30). It is now `option<list<...>>`; check that
-  Deduplicate off with no property selected runs. Confirmed on a canvas on 2026-11-30:
-  deduplication on an email property and on the id property (which can be selected). Not checked:
-  a number, decimal or price property. The picker offers only the kinds the function.json schema
+  property "length", vec26 is null`, 2026-11-30). It is now `option<list<...>>`. Confirmed on a canvas on 2026-11-30:
+  with no property selected, Deduplicate off runs and Deduplicate on fails with "select the Unique
+  property"; deduplication works on an email, number, decimal, price and the id property (which can
+  be selected); an Import mapping value as `about_me` and as `aboutMe` both match the property. The picker offers only the kinds the function.json schema
   allows (string, text, email address, URL, list, integer, serial, decimal, price), so a phone
   number or IBAN property cannot be selected.
 
