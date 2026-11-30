@@ -49,6 +49,21 @@ pub enum ColumnCheck {
 }
 
 impl UniqueType {
+    /// The type of the Unique property, from its kind (the kinds of the Betty Blocks SDK). `None`
+    /// for a kind whose values cannot identify a record (a checkbox, a date, a file, a relation).
+    fn of_property(name: &str, kind: &str) -> Option<Self> {
+        if mapping::snake_to_camel(name) == "id" {
+            return Some(Self::Id);
+        }
+        match kind.trim().to_uppercase().as_str() {
+            "INTEGER" | "SERIAL" | "AUTO_INCREMENT" | "MINUTES" => Some(Self::Number),
+            "DECIMAL" | "PRICE" | "FLOAT" => Some(Self::Decimal),
+            "STRING" | "TEXT" | "EMAIL" | "EMAIL_ADDRESS" | "URL" | "PHONE_NUMBER" | "IBAN"
+            | "ZIPCODE" | "LIST" | "ENUM" => Some(Self::Text),
+            _ => None,
+        }
+    }
+
     fn match_kind(self) -> MatchKind {
         match self {
             Self::Text => MatchKind::Text,
@@ -79,10 +94,17 @@ pub struct Options<'a> {
     pub format_mapping: &'a str,
     pub default_mapping: &'a str,
     pub deduplicate: bool,
-    pub unique_column: Option<&'a str>,
-    pub unique_type: UniqueType,
+    /// The property selected in the Unique property option, `None` when none is selected.
+    pub unique_property: Option<UniqueProperty<'a>>,
     pub update_mapping: &'a str,
     pub column_check: ColumnCheck,
+}
+
+/// A property from a Property option: its name and its kind (`STRING`, `INTEGER`, ...).
+#[derive(Debug, Clone, Copy)]
+pub struct UniqueProperty<'a> {
+    pub name: &'a str,
+    pub kind: &'a str,
 }
 
 impl Params {
@@ -128,27 +150,42 @@ impl Params {
         }
 
         let dedup = if options.deduplicate {
-            let column = options
-                .unique_column
-                .map(mapping::column_name)
-                .filter(|column| !column.is_empty())
+            let property = options
+                .unique_property
+                .filter(|property| !property.name.trim().is_empty())
                 .ok_or(
-                    "Deduplicate records is on: fill in the Unique record identifier with the column name that identifies a record",
+                    "Deduplicate records is on: select the Unique property that identifies a record",
                 )?;
-            let mapped = import
+            let name = property.name.trim();
+            let kind = UniqueType::of_property(name, property.kind).ok_or_else(|| {
+                format!(
+                    "The Unique property \"{name}\" is a {} property, which cannot identify a record: select a text, number or decimal property",
+                    property.kind.to_lowercase().replace('_', " ")
+                )
+            })?;
+            // The option gives the property's name as the Data API has it, or as the database
+            // has it: both are camelCase here, as the Import mapping's properties are.
+            let camel = mapping::snake_to_camel(name);
+            let columns: Vec<&MappedColumn> = import
                 .iter()
-                .find(|c| c.column.to_lowercase() == column.to_lowercase())
-                .ok_or_else(|| {
-                    format!(
-                        "The Unique record identifier \"{column}\" is not a column in the Import mapping: add the column and its property there"
-                    )
-                })?;
-            if !matches!(mapped.target, Target::Property(_)) {
-                return Err(format!(
-                    "The Unique record identifier \"{column}\" is mapped to a relation: map it to a property of the model"
-                ));
-            }
-            Some((mapped.column.clone(), options.unique_type))
+                .filter(|c| matches!(&c.target, Target::Property(p) if *p == camel))
+                .collect();
+            let column = match columns.as_slice() {
+                [column] => column,
+                [] => {
+                    return Err(format!(
+                        "The Unique property \"{name}\" is not in the Import mapping: map the column of the file that holds it to {name}"
+                    ));
+                }
+                several => {
+                    let names: Vec<&str> = several.iter().map(|c| c.column.as_str()).collect();
+                    return Err(format!(
+                        "The Unique property \"{name}\" is mapped from several columns ({}) in the Import mapping: map one column to it",
+                        names.join(", ")
+                    ));
+                }
+            };
+            Some((column.column.clone(), kind))
         } else {
             None
         };
@@ -376,7 +413,7 @@ fn import(table: &Table, params: &Params, request: Request) -> Result<Summary, S
         && index_of(column).is_none()
     {
         return Err(format!(
-            "The Unique record identifier \"{column}\" is not a column in the file. Nothing was imported"
+            "The column \"{column}\" of the Unique property is not in the file. Nothing was imported"
         ));
     }
 
@@ -554,7 +591,7 @@ fn import(table: &Table, params: &Params, request: Request) -> Result<Summary, S
     Ok(summary)
 }
 
-/// The value of the unique column as a key, typed by the Unique record type. `None` for an empty
+/// The value of the unique column as a key, typed by the Unique property's type. `None` for an empty
 /// value (the row is skipped).
 fn unique_key(value: &Value, kind: UniqueType) -> Result<Option<String>, String> {
     let key = match value {
@@ -567,11 +604,11 @@ fn unique_key(value: &Value, kind: UniqueType) -> Result<Option<String>, String>
         && key.parse::<i64>().is_err()
     {
         return Err(format!(
-            "\"{key}\" is not a whole number, but the Unique record type is {}",
+            "\"{key}\" is not a whole number, but the Unique property is {}",
             if kind == UniqueType::Id {
-                "Id"
+                "the id"
             } else {
-                "Number"
+                "a number"
             }
         ));
     }
@@ -580,7 +617,7 @@ fn unique_key(value: &Value, kind: UniqueType) -> Result<Option<String>, String>
         && key.parse::<f64>().is_err()
     {
         return Err(format!(
-            "\"{key}\" is not a decimal number, but the Unique record type is Decimal"
+            "\"{key}\" is not a decimal number, but the Unique property is a decimal"
         ));
     }
     Ok(key)
@@ -898,8 +935,7 @@ mod tests {
             format_mapping: "",
             default_mapping: "",
             deduplicate: false,
-            unique_column: None,
-            unique_type: UniqueType::Text,
+            unique_property: None,
             update_mapping: "",
             column_check: ColumnCheck::Off,
         }
@@ -1107,7 +1143,10 @@ mod tests {
         options.update_mapping = r#"{"Nickname": "nickname"}"#;
         options.column_check = ColumnCheck::Mapped;
         options.deduplicate = true;
-        options.unique_column = Some("Name");
+        options.unique_property = Some(UniqueProperty {
+            name: "name",
+            kind: "STRING",
+        });
         let params = Params::new(options).unwrap();
         assert_eq!(
             mismatch(&table(&["Name", "Other"], &[&["Ann", "x"]]), &params),
@@ -1181,7 +1220,10 @@ mod tests {
         let mut options = options(r#"{"Email": "email", "Name": "name"}"#);
         options.column_check = ColumnCheck::Required;
         options.deduplicate = true;
-        options.unique_column = Some("Email");
+        options.unique_property = Some(UniqueProperty {
+            name: "email",
+            kind: "EMAIL_ADDRESS",
+        });
         let params = Params::new(options).unwrap();
         assert_eq!(
             mismatch(&table(&["Name"], &[&["Ann"]]), &params),
@@ -1254,7 +1296,10 @@ mod tests {
         let mut options = options(r#"{"Email": "email", "Name": "name", "Age": "age"}"#);
         options.update_mapping = r#"{"Email": "email", "Age": "age"}"#;
         options.deduplicate = true;
-        options.unique_column = Some("Email");
+        options.unique_property = Some(UniqueProperty {
+            name: "email",
+            kind: "EMAIL_ADDRESS",
+        });
         let params = Params::new(options).unwrap();
         let mut mock = Mock::new(vec![]);
         let summary = run_with(
@@ -1292,7 +1337,10 @@ mod tests {
         let mut options = options(r#"{"Email": "email", "Name": "name", "Age": "age"}"#);
         options.update_mapping = r#"{"Email": "email", "Age": "age"}"#;
         options.deduplicate = true;
-        options.unique_column = Some("Email");
+        options.unique_property = Some(UniqueProperty {
+            name: "email",
+            kind: "EMAIL_ADDRESS",
+        });
         let params = Params::new(options).unwrap();
         let mut mock = Mock::new(vec![("Person", json!({"id": 41, "email": "ann@x.nl"}))]);
         let summary = run_with(
@@ -1441,7 +1489,10 @@ mod tests {
     fn lookups_ask_for_5000_and_fall_back_to_200_when_that_is_refused() {
         let mut options = options(r#"{"Email": "email"}"#);
         options.deduplicate = true;
-        options.unique_column = Some("Email");
+        options.unique_property = Some(UniqueProperty {
+            name: "email",
+            kind: "EMAIL_ADDRESS",
+        });
         let params = Params::new(options).unwrap();
         let emails: Vec<String> = (0..250).map(|n| format!("p{n}@x.nl")).collect();
         let rows: Vec<Vec<&str>> = emails.iter().map(|email| vec![email.as_str()]).collect();
@@ -1478,8 +1529,10 @@ mod tests {
     fn deduplication_updates_matched_records_and_skips_empty_keys() {
         let mut options = options(r#"{"Code": "code", "Name": "name"}"#);
         options.deduplicate = true;
-        options.unique_column = Some("code");
-        options.unique_type = UniqueType::Number;
+        options.unique_property = Some(UniqueProperty {
+            name: "code",
+            kind: "INTEGER",
+        });
         options.update_mapping = r#"{"Name": "display_name"}"#;
         options.default_mapping = r#"{"imported": true}"#;
         let params = Params::new(options).unwrap();
@@ -1527,7 +1580,10 @@ mod tests {
     fn deduplication_without_an_update_mapping_updates_with_the_import_mapping() {
         let mut options = options(r#"{"Email": "email", "Name": "name"}"#);
         options.deduplicate = true;
-        options.unique_column = Some("Email");
+        options.unique_property = Some(UniqueProperty {
+            name: "email",
+            kind: "EMAIL_ADDRESS",
+        });
         let params = Params::new(options).unwrap();
         let mut mock = Mock::new(vec![("Person", json!({"id": "5", "email": "a@b.nl"}))]);
         run_with(
@@ -1549,8 +1605,10 @@ mod tests {
     fn decimal_keys_are_matched_with_eq() {
         let mut options = options(r#"{"Price": "price"}"#);
         options.deduplicate = true;
-        options.unique_column = Some("Price");
-        options.unique_type = UniqueType::Decimal;
+        options.unique_property = Some(UniqueProperty {
+            name: "price",
+            kind: "PRICE",
+        });
         options.format_mapping = r#"{"Price": "decimal"}"#;
         let params = Params::new(options).unwrap();
         let mut mock = Mock::new(vec![("Person", json!({"id": 1, "price": "12.50"}))]);
@@ -1571,7 +1629,10 @@ mod tests {
     fn a_failed_write_says_what_was_written() {
         let mut options = options(r#"{"Code": "code"}"#);
         options.deduplicate = true;
-        options.unique_column = Some("Code");
+        options.unique_property = Some(UniqueProperty {
+            name: "code",
+            kind: "STRING",
+        });
         let params = Params::new(options).unwrap();
         let mut mock = Mock::new(vec![("Person", json!({"id": 1, "code": "a"}))]);
         mock.fail_mutation = Some("upsertManyPerson");
@@ -1594,19 +1655,73 @@ mod tests {
         assert!(check(o).contains("\"B\" in the Format mapping is not in the Import mapping"));
         let mut o = options(r#"{"A": "a"}"#);
         o.deduplicate = true;
-        assert!(check(o).contains("fill in the Unique record identifier"));
-        let mut o = options(r#"{"A": "a"}"#);
-        o.deduplicate = true;
-        o.unique_column = Some("B");
-        assert!(check(o).contains("\"B\" is not a column in the Import mapping"));
-        let mut o = options(r#"{"A": "company.name"}"#);
-        o.deduplicate = true;
-        o.unique_column = Some("A");
-        assert!(check(o).contains("mapped to a relation"));
+        assert!(check(o).contains("select the Unique property"));
+        let unique = |import, name, kind| {
+            let mut o = options(import);
+            o.deduplicate = true;
+            o.unique_property = Some(UniqueProperty { name, kind });
+            o
+        };
+        assert!(
+            check(unique(r#"{"A": "a"}"#, "b", "STRING"))
+                .contains("\"b\" is not in the Import mapping")
+        );
+        // A relation's property is not the model's own.
+        assert!(
+            check(unique(r#"{"A": "company.name"}"#, "name", "STRING"))
+                .contains("not in the Import mapping")
+        );
+        assert!(
+            check(unique(r#"{"A": "a", "B": "a"}"#, "a", "STRING"))
+                .contains("mapped from several columns (A, B)")
+        );
+        assert!(
+            check(unique(r#"{"A": "a"}"#, "a", "DATE_TIME"))
+                .contains("is a date time property, which cannot identify a record")
+        );
         // A format may name a required column with its *.
         let mut o = options(r#"{"A*": "a"}"#);
         o.format_mapping = r#"{"A*": "number"}"#;
         assert!(Params::new(o).is_ok());
+    }
+
+    #[test]
+    fn the_unique_property_gives_the_column_and_its_type() {
+        for (kind, expected) in [
+            ("STRING", UniqueType::Text),
+            ("EMAIL_ADDRESS", UniqueType::Text),
+            ("integer", UniqueType::Number),
+            ("AUTO_INCREMENT", UniqueType::Number),
+            ("PRICE", UniqueType::Decimal),
+            ("DECIMAL", UniqueType::Decimal),
+        ] {
+            assert_eq!(
+                UniqueType::of_property("code", kind),
+                Some(expected),
+                "{kind}"
+            );
+        }
+        assert_eq!(
+            UniqueType::of_property("id", "INTEGER"),
+            Some(UniqueType::Id)
+        );
+        assert_eq!(UniqueType::of_property("done", "BOOLEAN"), None);
+
+        // The property's name as the database or as the Data API has it.
+        for name in ["customer_code", "customerCode"] {
+            let mut o = options(r#"{"Name": "name", "Customer code*": "customer_code"}"#);
+            o.deduplicate = true;
+            o.unique_property = Some(UniqueProperty {
+                name,
+                kind: "INTEGER",
+            });
+            let params = Params::new(o).unwrap();
+            assert_eq!(
+                params.dedup,
+                Some((String::from("Customer code"), UniqueType::Number)),
+                "{name}"
+            );
+        }
     }
 
     #[test]

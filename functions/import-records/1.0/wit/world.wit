@@ -2,7 +2,7 @@ package betty-blocks:import-records@1.0.0;
 
 interface import-records {
     use betty-blocks-types:data-api/data-api@3.0.0.{helper-context};
-    use betty-blocks-types:types/types@3.0.0.{betty-model, betty-value};
+    use betty-blocks-types:types/types@3.0.0.{betty-model, betty-property-path, betty-value};
 
     // Map options arrive as a JSON string.
     type json-string = string;
@@ -22,14 +22,6 @@ interface import-records {
         comma,
         pipe,
         tab,
-    }
-
-    // The type of the property the unique column is mapped to.
-    enum unique-type {
-        text,
-        number,
-        decimal,
-        id,
     }
 
     // Which columns must be in the file. `required`: the columns whose key ends in `*`.
@@ -64,8 +56,9 @@ interface import-records {
         format-mapping: json-string,
         default-mapping: json-string,
         deduplicate: option<bool>,
-        unique-column: option<string>,
-        unique-type: unique-type,
+        // A Property option of the Import model: the selected property (a list, as native Upsert's
+        // Unique By gets it), with its name and kind. Empty when none is selected.
+        unique-property: list<betty-property-path>,
         update-mapping: json-string,
         column-check: column-check,
     ) -> result<import-result, string>;

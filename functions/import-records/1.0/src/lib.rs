@@ -28,10 +28,10 @@ mod read;
 use crate::bindings::betty_blocks_types::data_api::data_api::{HelperContext, request};
 use crate::bindings::betty_blocks_types::types::types::{BettyModel, BettyValue};
 use crate::bindings::exports::betty_blocks::import_records::import_records::{
-    ColumnCheck as WitColumnCheck, Delimiter, FileType, Guest, ImportResult, JsonString,
-    UniqueType as WitUniqueType,
+    BettyPropertyPath, ColumnCheck as WitColumnCheck, Delimiter, FileType, Guest, ImportResult,
+    JsonString,
 };
-use crate::import::{ColumnCheck, Options, Outcome, Params, UniqueType};
+use crate::import::{ColumnCheck, Options, Outcome, Params, UniqueProperty};
 
 struct ImportRecords;
 
@@ -47,8 +47,7 @@ impl Guest for ImportRecords {
         format_mapping: JsonString,
         default_mapping: JsonString,
         deduplicate: Option<bool>,
-        unique_column: Option<String>,
-        unique_type: WitUniqueType,
+        unique_property: Vec<BettyPropertyPath>,
         update_mapping: JsonString,
         column_check: WitColumnCheck,
     ) -> Result<ImportResult, String> {
@@ -59,13 +58,11 @@ impl Guest for ImportRecords {
             format_mapping: &format_mapping,
             default_mapping: &default_mapping,
             deduplicate: deduplicate.unwrap_or(false),
-            unique_column: unique_column.as_deref(),
-            unique_type: match unique_type {
-                WitUniqueType::Text => UniqueType::Text,
-                WitUniqueType::Number => UniqueType::Number,
-                WitUniqueType::Decimal => UniqueType::Decimal,
-                WitUniqueType::Id => UniqueType::Id,
-            },
+            // One property is selected; a path of several would be a property of a relation.
+            unique_property: unique_property.last().map(|property| UniqueProperty {
+                name: &property.name,
+                kind: &property.kind,
+            }),
             update_mapping: &update_mapping,
             column_check: match column_check {
                 WitColumnCheck::Off => ColumnCheck::Off,

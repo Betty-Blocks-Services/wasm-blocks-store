@@ -22,9 +22,8 @@ what that run did not cover.
 | Import mapping | KEY = column name in the file, VALUE = database name (`first_name`) or `model.property` for a belongs-to relation (`company.name`). A KEY ending in `*` marks a required column |
 | Format mapping for import columns | KEY = column name, VALUE = `checkbox`, `decimal` (or `price`), `number`, `text`, `Date, <format>`, `Time, <format>` or `Datetime, <format>`. `Date` alone means `Date, dd-MM-yyyy`. `Date\|dd-MM-yyyy` (the export step's notation) works too |
 | Default mapping | KEY = database name of a property or relation, VALUE = the value set on every record (both new and updated) |
-| Deduplicate records | Off by default. When on, rows whose unique column matches an existing record update that record |
-| Unique record identifier | The column (as in the Import mapping) that identifies a record. It must be mapped to a property, not a relation |
-| Unique record type | Text, Number, Decimal or Id (WIT `enum unique-type`): how the values are compared and sent in the lookup filter |
+| Deduplicate records | Off by default. When on, rows whose Unique property value matches an existing record update that record |
+| Unique property | A Property option of the Import model (WIT `list<betty-property-path>`, as native Upsert's Unique By): the property that identifies a record. The Import mapping must map exactly one column to it; that column's values are matched. Its kind sets how: integer and serial (and the id) as whole numbers, decimal and price as decimals, the other kinds (string, text, email address, URL, list) as text |
 | Update mapping for existing records | Like the Import mapping, used instead of it for updated records. Empty: updated records get the Import mapping |
 | Column check | Off (default), Required columns (`*` keys), All mapped columns (the Import mapping, and the Update mapping when Deduplicate records is on) or Exact match (all mapped columns, each once, and no other columns in the file). Values `off`, `required`, `mapped`, `exact`, WIT `enum column-check`. See "Catching a column mismatch" |
 | Column errors | Empty when the file passes the Column check. Otherwise a message for the user, e.g. `The columns of the file are not as expected. Missing columns: Email. Columns that are not expected: Mail. Nothing was imported.` |
@@ -69,9 +68,9 @@ what that run did not cover.
   first match. Text is matched without the spaces around it (`Acme ` finds `Acme`). A value without
   a match sets the relation to `{}`, as the ActionsJS step did, and is counted in the Result.
   Give the column a `number` or `decimal` format when the related property is not text.
-- **Deduplication:** the existing records are looked up by the unique column's values (5000 per
-  request, as GraphQL variables, `in` for text, numbers and ids, `_or` of `eq` for decimals). Rows
-  with an empty unique value are skipped and counted in the Result. A text value is matched, and
+- **Deduplication:** the existing records are looked up by the values of the column mapped to the
+  Unique property (5000 per request, as GraphQL variables, `in` for text, numbers and ids, `_or` of
+  `eq` for decimals). Rows with an empty unique value are skipped and counted in the Result. A text value is matched, and
   stored, without the spaces around it (`ann@x.nl ` updates `ann@x.nl`). Rows with the same value
   are merged, as if the rows were imported one by one: two rows matching the same existing record
   update it once, and two rows with the same new value create one record. The later row's values (by
@@ -110,7 +109,7 @@ header that is exactly `Email` wins over a starred one), and empty header cells 
 counted as unexpected columns. Which columns are checked:
 
 - The Update mapping only counts when Deduplicate records is on, because only then is it read.
-- Under Required, the Unique record identifier's column is required too, with or without `*`.
+- Under Required, the column mapped to the Unique property is required too, with or without `*`.
 - When none of the Import mapping's columns is in the file (often the wrong Delimiter), every
   column of the Import mapping is reported as missing, and the message lists the file's columns
   (without empty headers) instead of listing them as unexpected.
@@ -134,7 +133,8 @@ fail the step.
   column or an exact match, and reports a mismatch in an output instead of failing the step.
 - **Mistakes in the options fail the step** before the download: a Format mapping key that is not a
   mapped column, an unknown format kind (the ActionsJS step read it as a date), `Time`/`Datetime`
-  without a format, an invalid property name, Deduplicate on without a unique column.
+  without a format, an invalid property name, Deduplicate on without a Unique property or with one that no column is
+  mapped to.
 - **The duplicate lookup is filtered.** The ActionsJS step's `getAll` dropped the `where` filter, so
   it read every record of the model (and failed above 20,000).
 - **A missing column is left out** instead of setting the property to `null`, so an update with
@@ -148,6 +148,8 @@ fail the step.
 - **More date letters** are read leniently (`d-M-yyyy` and `dd-MM-yyyy` read the same text), but only
   the letters listed above; date-fns knew more (`do`, `L`, `EEEE`, ...).
 - **Empty CSV values are `null`**, not empty text.
+- **The Unique property is a property**, not a column name with a separate Unique record type: the
+  type comes from the property's kind.
 - Option names are kebab-case (`file`, not `fileUrl`): an action that used the ActionsJS step has
   to be configured again.
 
@@ -167,6 +169,15 @@ spaces in it were encoded), the Import mapping as a Map, `createMany<Model>(inpu
 the duplicate lookup query (which declares `$where: <Model>FilterInput`), and the Text Result.
 Confirmed on a canvas on 2026-11-29: a file property and a URL as text in the Import file option.
 Still to check:
+
+- **The Unique property option**: the step expects the selected property as a list with one
+  `betty-property-path` (`name`, `kind`), as native Upsert's Unique By gets it. Check that `name`
+  matches the Import mapping (the step accepts `first_name` and `firstName`), which `kind` strings
+  arrive (`INTEGER`, `PRICE`, ...; an unknown kind fails the step with its name), whether the id
+  property can be selected and with which kind, and that Deduplicate off with no property selected
+  runs. The picker offers only the kinds the function.json schema allows (string, text, email
+  address, URL, list, integer, serial, decimal, price), so a phone number or IBAN property cannot be
+  selected.
 
 - **An action input variable of kind File** (a file uploaded in a form, not stored in a record) as
   the Import file: if it holds a reference rather than a URL, the step cannot download it and says

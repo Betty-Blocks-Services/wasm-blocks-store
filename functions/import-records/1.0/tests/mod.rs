@@ -11,9 +11,9 @@ mod bindings {
 use std::sync::{Arc, Mutex};
 
 use bindings::betty_blocks_types::data_api::data_api::HelperContext;
-use bindings::betty_blocks_types::types::types::BettyModel;
+use bindings::betty_blocks_types::types::types::{BettyModel, BettyPropertyPath};
 use bindings::exports::betty_blocks::import_records::import_records::{
-    ColumnCheck, Delimiter, FileType, ImportResult, UniqueType,
+    ColumnCheck, Delimiter, FileType, ImportResult,
 };
 use serde_json::{Value, json};
 use wasmtime_testing_helper::http::hyper;
@@ -98,8 +98,12 @@ fn run(status: u16, file: &'static str, deduplicate: bool, column_check: ColumnC
             &String::from(r#"{"Age": "number"}"#),
             &String::from(r#"{"source": "csv"}"#),
             Some(deduplicate),
-            Some("Email"),
-            UniqueType::Text,
+            // The Unique property option: the selected property with its kind.
+            &[BettyPropertyPath {
+                name: String::from("email"),
+                kind: String::from("EMAIL_ADDRESS"),
+                object_fields: None,
+            }],
             &String::from("null"),
             column_check,
         )
@@ -208,8 +212,7 @@ fn a_belongs_to_relation_is_looked_up_and_set_to_the_related_id() {
             &String::from(""),
             &String::from(""),
             Some(false),
-            None,
-            UniqueType::Text,
+            &[],
             &String::from(""),
             ColumnCheck::Off,
         )
