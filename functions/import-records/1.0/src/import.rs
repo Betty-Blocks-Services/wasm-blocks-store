@@ -22,8 +22,9 @@ pub const PAGE_SIZE: usize = 5000;
 /// The page size after a request with [`PAGE_SIZE`] failed: a `take` the Data API refuses, or a
 /// query over the 5 s query timeout.
 pub const FALLBACK_PAGE_SIZE: usize = 200;
-/// The most records sent in one createMany or upsertMany request.
-pub const WRITE_CHUNK: usize = 500;
+/// The most records sent in one createMany or upsertMany request. Was 500, which took about
+/// 0.25 s per request on a canvas (2026-11-30); 10,000 is being tested.
+pub const WRITE_CHUNK: usize = 10_000;
 
 /// Sends one GraphQL request (query, variables as JSON) and returns the response text.
 pub type Request<'a> = &'a mut dyn FnMut(&str, &str) -> Result<String, String>;

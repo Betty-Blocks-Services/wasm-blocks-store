@@ -35,7 +35,7 @@ what that run did not cover.
   fails the step with the row number and column name, e.g. `Row 14, column "Age": "twelve" is not a
   whole number (write it without thousands separators, e.g. 1000). Nothing was imported`. Relation and duplicate lookups also run before the first
   write.
-- **The writes are not one transaction.** Records are sent in chunks of 500 per request, creates
+- **The writes are not one transaction.** Records are sent in chunks of 10,000 per request, creates
   first, then updates. When a chunk fails, the error names its rows and how many records were already
   written; those stay.
 - **Values:**
