@@ -37,7 +37,7 @@ what that run did not cover.
   write.
 - **The writes are not one transaction.** Records are sent in chunks of 10,000 per request, creates
   first, then updates. When a chunk fails, the error names its rows and how many records were already
-  written; those stay.
+  written; those stay. A chunk with one invalid record fails as a whole.
 - **Values:**
   - Without a format, a CSV value is text and an Excel cell keeps its type (number, yes/no, text).
     An Excel date without a format becomes `yyyy-MM-dd`, or `yyyy-MM-dd HH:mm:ss` when it has a time.
@@ -82,10 +82,10 @@ what that run did not cover.
   with only empty values are skipped. Row numbers in errors are the line numbers in the file.
 - **Download:** files over 100 MB are refused. The connection times out after 30 seconds; a
   server that connects but never sends the file is stopped only by the action's own time limit.
-- **Speed** (canvas, 2026-11-30): 5,000 rows without deduplication in about 3 seconds, 50,000 rows
-  in 25 seconds (about 0.25 s per request of 500 creates); 5,000 rows with deduplication in 23
-  seconds. Which part of the deduplication run took the time (the lookup, or upserts against
-  creates) was not measured.
+- **Speed** (canvas, 2026-11-30): without deduplication, 50,000 rows in 12 seconds and 100,000 rows
+  in about 24 seconds, in requests of 10,000 (50,000 rows took 25 seconds in requests of 500).
+  With requests of 500, 5,000 rows with deduplication took 23 seconds; not measured again with
+  10,000.
 - **Requests:** every lookup page and every write chunk is one Data API request, towards the Data
   API's rate limit. Lookups ask for 5000 values and records per request. The Data API accepted at
   most 200 per request when this step was written, and is reported to accept 5000 now (not verified

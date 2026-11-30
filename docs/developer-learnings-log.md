@@ -8,7 +8,7 @@ Each entry: the fact, how it was found, and where it should eventually land in t
 
 ---
 
-## `import-records` timings: about 0.25 s per `createMany` of 500 records; 5,000 rows with deduplication took 23 s (2026-11-30)
+## `import-records` timings: `createMany` takes 10,000 records per request, 50,000 rows in 12 s; 5,000 rows with deduplication took 23 s in requests of 500 (2026-11-30)
 
 **Fact:** on a canvas, `import-records` 1.0 imported 5,000 rows without deduplication in 2.7 to 3 seconds and 50,000 rows in 25 seconds. The step writes in requests of 500 records (`createMany<Model>`), so that is about 0.25 s per request, and the time grows with the number of rows. 5,000 rows with deduplication on took 23 seconds: one lookup of 5000 values (or, if the Data API refuses 5000, 26 lookups of 200), then requests of 500 creates and 500 upserts.
 
@@ -17,6 +17,8 @@ Each entry: the fact, how it was found, and where it should eventually land in t
 **Why it matters:** a step with 50,000 creates stays well under the 10-minute action limit. The deduplication run is about 8 times slower for the same rows; whether that is the lookup or `upsertMany` being slower than `createMany` was not measured, so do not assume either.
 
 **Where this lands:** `import-records/1.0/README.md`, and the crash course's section on Data API throughput.
+
+**Update, the same day: requests of 10,000.** With the write batch raised from 500 to 10,000 records per `createMany<Model>` request, 50,000 rows took 12 seconds (was 25) and 100,000 rows about 24 seconds, without errors. So `createMany` accepts 10,000 records in one request, and the time per record halves. A batch with one invalid record fails as a whole. Not measured with 10,000: deduplication (`upsertMany`).
 
 **Status:** measured on a canvas, 2026-11-30; the cause of the deduplication time is open.
 
