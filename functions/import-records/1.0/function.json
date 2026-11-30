@@ -82,7 +82,7 @@
       },
       "name": "format-mapping",
       "label": "Format mapping for import columns",
-      "info": "KEY = column name, VALUE = checkbox, decimal, number, text, or Date, <format> (also Time, and Datetime,), e.g. Date, dd-MM-yyyy. Columns without a format are imported as text."
+      "info": "KEY = column name, VALUE = checkbox, decimal, number, text, or Date, <format> (also Time, and Datetime,), e.g. Date, dd-MM-yyyy. Without a format, a CSV value is text and an Excel cell keeps its type (number, yes/no); use text to send text."
     },
     {
       "meta": {
@@ -90,7 +90,7 @@
       },
       "name": "default-mapping",
       "label": "Default mapping",
-      "info": "KEY = database name of a property or relation, VALUE = the value (or related record id) to set on every imported record."
+      "info": "KEY = database name of a property or relation, VALUE = the value (or related record id) to set on every imported record. With Deduplicate records on, also on updated records: it overwrites that property."
     },
     {
       "meta": {

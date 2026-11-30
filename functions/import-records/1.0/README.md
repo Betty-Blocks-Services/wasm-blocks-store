@@ -21,9 +21,9 @@ what that run did not cover.
 | Import model | The model the records go into |
 | Import mapping | KEY = column name in the file, VALUE = database name (`first_name`) or `model.property` for a belongs-to relation (`company.name`). A KEY ending in `*` marks a required column |
 | Format mapping for import columns | KEY = column name, VALUE = `checkbox`, `decimal` (or `price`), `number`, `text`, `Date, <format>`, `Time, <format>` or `Datetime, <format>`. `Date` alone means `Date, dd-MM-yyyy`. `Date\|dd-MM-yyyy` (the export step's notation) works too |
-| Default mapping | KEY = database name of a property or relation, VALUE = the value set on every record (both new and updated) |
+| Default mapping | KEY = database name of a property or relation, VALUE = the value set on every record, both new and updated (as in the ActionsJS step): with Deduplicate records on, a default overwrites that property on every matched record |
 | Deduplicate records | Off by default. When on, rows whose Unique property value matches an existing record update that record |
-| Unique property | A Property option of the Import model (WIT `list<betty-property-path>`, as native Upsert's Unique By): the property that identifies a record. The Import mapping must map exactly one column to it; that column's values are matched. Its kind sets how: integer and serial (and the id) as whole numbers, decimal and price as decimals, the other kinds (string, text, email address, URL, list) as text |
+| Unique property | A Property option of the Import model (WIT `option<list<betty-property-path>>`: native Upsert's Unique By is a `list<...>`, but this option is not required and arrives as `null` when empty): the property that identifies a record. The Import mapping must map exactly one column to it; that column's values are matched. A property of a relation (a path like `company.name`) fails the step. Its kind sets how: integer and serial (and the id) as whole numbers, decimal and price as decimals, the other kinds (string, text, email address, URL, list) as text |
 | Update mapping for existing records | Like the Import mapping, used instead of it for updated records. Empty: updated records get the Import mapping |
 | Column check | Off (default), Required columns (`*` keys), All mapped columns (the Import mapping, and the Update mapping when Deduplicate records is on) or Exact match (all mapped columns, each once, and no other columns in the file). Values `off`, `required`, `mapped`, `exact`, WIT `enum column-check`. See "Catching a column mismatch" |
 | Column errors | Empty when the file passes the Column check. Otherwise a message for the user, e.g. `The columns of the file are not as expected. Missing columns: Email. Columns that are not expected: Mail. Nothing was imported.` |
@@ -70,7 +70,7 @@ what that run did not cover.
   Give the column a `number` or `decimal` format when the related property is not text.
 - **Deduplication:** the existing records are looked up by the values of the column mapped to the
   Unique property (5000 per request, as GraphQL variables, `in` for text, numbers and ids, `_or` of
-  `eq` for decimals). Rows with an empty unique value are skipped and counted in the Result. A text value is matched, and
+  `eq` for decimals, sorted by id so pages do not overlap). Rows with an empty unique value are skipped and counted in the Result. A text value is matched, and
   stored, without the spaces around it (`ann@x.nl ` updates `ann@x.nl`). Rows with the same value
   are merged, as if the rows were imported one by one: two rows matching the same existing record
   update it once, and two rows with the same new value create one record. The later row's values (by

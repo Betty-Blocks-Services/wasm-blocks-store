@@ -102,6 +102,19 @@ pub struct Options<'a> {
     pub column_check: ColumnCheck,
 }
 
+/// Checks the Unique property's path: one property of the Import model. A Property option can give
+/// a path through a relation (`company`, `name`); only its last property would then be matched,
+/// on the Import model, which is a different property.
+pub fn check_unique_path(names: &[&str]) -> Result<(), String> {
+    if names.len() > 1 {
+        return Err(format!(
+            "The Unique property \"{}\" is a property of a relation: select a property of the Import model itself",
+            names.join(".")
+        ));
+    }
+    Ok(())
+}
+
 /// A property from a Property option: its name and its kind (`STRING`, `INTEGER`, ...).
 #[derive(Debug, Clone, Copy)]
 pub struct UniqueProperty<'a> {
@@ -778,10 +791,12 @@ fn fetch_chunk(
     };
     let variables = json!({ "where": filter }).to_string();
 
+    // Sorted by id: without a sort the order across pages is not guaranteed, and a record could
+    // be skipped (and then created again) while another comes back twice.
     let mut skip = 0;
     loop {
         let query = format!(
-            "query($where: {model}FilterInput) {{ {field}(where: $where, skip: {skip}, take: {size}) {{ results {{ id {property} }} totalCount }} }}"
+            "query($where: {model}FilterInput) {{ {field}(where: $where, sort: {{ field: id, order: ASC }}, skip: {skip}, take: {size}) {{ results {{ id {property} }} totalCount }} }}"
         );
         let response = request(&query, &variables).map_err(|error| {
             format!(
@@ -1472,7 +1487,7 @@ mod tests {
         assert_eq!(
             mock.queries,
             vec![(
-                "query($where: CompanyFilterInput) { allCompany(where: $where, skip: 0, take: 5000) { results { id legalName } totalCount } }".into(),
+                "query($where: CompanyFilterInput) { allCompany(where: $where, sort: { field: id, order: ASC }, skip: 0, take: 5000) { results { id legalName } totalCount } }".into(),
                 json!({"where": {"legalName": {"in": ["Acme", "Nope"]}}})
             )]
         );
@@ -1685,6 +1700,17 @@ mod tests {
         let mut o = options(r#"{"A*": "a"}"#);
         o.format_mapping = r#"{"A*": "number"}"#;
         assert!(Params::new(o).is_ok());
+    }
+
+    #[test]
+    fn a_unique_property_through_a_relation_is_refused() {
+        assert!(check_unique_path(&[]).is_ok());
+        assert!(check_unique_path(&["email"]).is_ok());
+        assert!(
+            check_unique_path(&["company", "name"])
+                .unwrap_err()
+                .contains("\"company.name\" is a property of a relation")
+        );
     }
 
     #[test]

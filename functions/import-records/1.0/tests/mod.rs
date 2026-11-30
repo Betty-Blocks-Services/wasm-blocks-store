@@ -227,7 +227,7 @@ fn a_belongs_to_relation_is_looked_up_and_set_to_the_related_id() {
         requests[0],
         (
             String::from(
-                "query($where: DepartmentFilterInput) { allDepartment(where: $where, skip: 0, take: 5000) { results { id name } totalCount } }"
+                "query($where: DepartmentFilterInput) { allDepartment(where: $where, sort: { field: id, order: ASC }, skip: 0, take: 5000) { results { id name } totalCount } }"
             ),
             json!({"where": {"name": {"in": ["Services"]}}})
         )

@@ -10,7 +10,7 @@ Each entry: the fact, how it was found, and where it should eventually land in t
 
 ## `import-records` timings: `createMany` takes 10,000 records per request, 50,000 rows in 12 s; 5,000 rows with deduplication took 23 s in requests of 500 (2026-11-30)
 
-**Fact:** on a canvas, `import-records` 1.0 imported 5,000 rows without deduplication in 2.7 to 3 seconds and 50,000 rows in 25 seconds. The step writes in requests of 500 records (`createMany<Model>`), so that is about 0.25 s per request, and the time grows with the number of rows. 5,000 rows with deduplication on took 23 seconds: one lookup of 5000 values (or, if the Data API refuses 5000, 26 lookups of 200), then requests of 500 creates and 500 upserts.
+**Fact:** on a canvas, `import-records` 1.0 imported 5,000 rows without deduplication in 2.7 to 3 seconds and 50,000 rows in 25 seconds. The step then wrote in requests of 500 records (`createMany<Model>`; 10,000 since the update below), so that is about 0.25 s per request, and the time grows with the number of rows. 5,000 rows with deduplication on took 23 seconds: one lookup of 5000 values (or, if the Data API refuses 5000, one refused request and 25 lookups of 200), then requests of 500 creates and 500 upserts.
 
 **How found:** canvas runs with the action's run time.
 

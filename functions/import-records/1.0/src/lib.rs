@@ -52,20 +52,19 @@ impl Guest for ImportRecords {
         column_check: WitColumnCheck,
     ) -> Result<ImportResult, String> {
         let url = download::file_url(&file)?;
+        let unique_path = unique_property.unwrap_or_default();
+        let names: Vec<&str> = unique_path.iter().map(|p| p.name.as_str()).collect();
+        import::check_unique_path(&names)?;
         let params = Params::new(Options {
             model: &model.name,
             import_mapping: &import_mapping,
             format_mapping: &format_mapping,
             default_mapping: &default_mapping,
             deduplicate: deduplicate.unwrap_or(false),
-            // One property is selected; a path of several would be a property of a relation.
-            unique_property: unique_property
-                .as_deref()
-                .and_then(<[_]>::last)
-                .map(|property| UniqueProperty {
-                    name: &property.name,
-                    kind: &property.kind,
-                }),
+            unique_property: unique_path.first().map(|property| UniqueProperty {
+                name: &property.name,
+                kind: &property.kind,
+            }),
             update_mapping: &update_mapping,
             column_check: match column_check {
                 WitColumnCheck::Off => ColumnCheck::Off,
@@ -75,19 +74,22 @@ impl Guest for ImportRecords {
             },
         })?;
 
-        let bytes = download::download(&url)?;
-        let table = match file_type {
-            FileType::Csv => read::read_csv(
-                &bytes,
-                match delimiter {
-                    Delimiter::Auto => None,
-                    Delimiter::Semicolon => Some(b';'),
-                    Delimiter::Comma => Some(b','),
-                    Delimiter::Pipe => Some(b'|'),
-                    Delimiter::Tab => Some(b'\t'),
-                },
-            )?,
-            FileType::Excel => read::read_excel(bytes)?,
+        // In a block, so the downloaded file (up to 100 MB) is freed before the import runs.
+        let table = {
+            let bytes = download::download(&url)?;
+            match file_type {
+                FileType::Csv => read::read_csv(
+                    &bytes,
+                    match delimiter {
+                        Delimiter::Auto => None,
+                        Delimiter::Semicolon => Some(b';'),
+                        Delimiter::Comma => Some(b','),
+                        Delimiter::Pipe => Some(b'|'),
+                        Delimiter::Tab => Some(b'\t'),
+                    },
+                )?,
+                FileType::Excel => read::read_excel(bytes)?,
+            }
         };
 
         let outcome = import::run(&table, &params, &mut |query, variables| {
