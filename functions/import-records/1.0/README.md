@@ -17,7 +17,7 @@ what that run did not cover.
 |---|---|
 | Import file | A Value option (allowed kinds `STRING` and `FILE`, WIT `betty-value`): a file, such as the file property of a record (`{"name": ..., "url": ...}`; its `url` is used), or the URL of a file as text (typed, or from an Expression step). A file turned into text is read as a file too. The URL must be `https://` (or `http://`). Spaces and other characters a URL may not contain (as in a file property URL with the file name in it) are percent-encoded. A `#` or `?` in a file name cannot be told apart from the URL's fragment or query and breaks the download. Up to 5 redirects are followed |
 | Import file type | CSV or Excel (values `csv`, `excel`, WIT `enum file-type`). Excel reads the first sheet of an xlsx, xlsm, xls or ods file |
-| Delimiter | Detect, `;`, `,`, `\|` or tab (values `auto`, `semicolon`, `comma`, `pipe`, `tab`, WIT `enum delimiter`). Detect counts each one in the header row and picks the most common one (`,` on a tie or when there is none). CSV only |
+| Delimiter | Detect, `;`, `,`, `\|` or tab (values `auto`, `semicolon`, `comma`, `pipe`, `tab`, WIT `enum delimiter`). Detect counts each one in the header row and picks the most common one; on a tie the first of `,` `;` tab `|`, and `,` when there is none. CSV only |
 | Import model | The model the records go into |
 | Import mapping | KEY = column name in the file, VALUE = database name (`first_name`) or `model.property` for a belongs-to relation (`company.name`). A KEY ending in `*` marks a required column |
 | Format mapping for import columns | KEY = column name, VALUE = `checkbox`, `decimal` (or `price`), `number`, `text`, `Date, <format>`, `Time, <format>` or `Datetime, <format>`. `Date` alone means `Date, dd-MM-yyyy`. `Date\|dd-MM-yyyy` (the export step's notation) works too |
@@ -28,13 +28,13 @@ what that run did not cover.
 | Update mapping for existing records | Like the Import mapping, used instead of it for updated records. Empty: updated records get the Import mapping |
 | Column check | Off (default), Required columns (`*` keys), All mapped columns (the Import mapping, and the Update mapping when Deduplicate records is on) or Exact match (all mapped columns, each once, and no other columns in the file). Values `off`, `required`, `mapped`, `exact`, WIT `enum column-check`. See "Catching a column mismatch" |
 | Column errors | Empty when the file passes the Column check. Otherwise a message for the user, e.g. `The columns of the file are not as expected. Missing columns: Email. Columns that are not expected: Mail. Nothing was imported.` |
-| Result | `Records created: 10, records updated: 2`, followed by the number of skipped rows and of unmatched relation values when there are any. On a column mismatch: `Records created: 0, records updated: 0` |
+| Result | `Records created: 10, records updated: 2`, followed by the numbers of skipped rows, merged rows and unmatched relation values when there are any. On a column mismatch: `Records created: 0, records updated: 0` |
 
 ## Behaviour
 
 - **Every value is converted before anything is written.** A value that does not fit its format
   fails the step with the row number and column name, e.g. `Row 14, column "Age": "twelve" is not a
-  whole number. Nothing was imported`. Relation and duplicate lookups also run before the first
+  whole number (write it without thousands separators, e.g. 1000). Nothing was imported`. Relation and duplicate lookups also run before the first
   write.
 - **The writes are not one transaction.** Records are sent in chunks of 500 per request, creates
   first, then updates. When a chunk fails, the error names its rows and how many records were already
@@ -43,7 +43,8 @@ what that run did not cover.
   - Without a format, a CSV value is text and an Excel cell keeps its type (number, yes/no, text).
     An Excel date without a format becomes `yyyy-MM-dd`, or `yyyy-MM-dd HH:mm:ss` when it has a time.
   - `text`: the value as text (an Excel number `12` becomes `"12"`).
-  - `number`: a whole number. `12.0` is accepted; `12.5` is an error.
+  - `number`: a whole number. `12.0` and `12,00` are accepted; `12.5` is an error, and so are `1.000`
+    and `1,000` (1000 with a thousands separator, or 1?) and `1e3`.
   - `decimal`/`price`: sent as text with a `.`, without rounding. `12,5` becomes `12.5`, and `12`
     becomes `12.00` (as in the ActionsJS step). With both `.` and `,` in a value, the last one is the
     decimal separator (`1.234,56` and `1,234.56` are both `1234.56`).
@@ -53,7 +54,9 @@ what that run did not cover.
     1969–2068), `M` (`MMM` `Jan`, `MMMM` `January`, English), `d`, `H`, `h` with `a` (AM/PM), `m`, `s`
     and `S`; text in single quotes is literal. Numbers may have fewer digits than the pattern
     (`dd-MM-yyyy` reads `1-2-2024`). An ISO date (`2024-01-31`, with or without a time) is accepted
-    in any date column. An Excel date cell is used as it is, whatever the pattern.
+    in any date column. An Excel date cell is used as it is, whatever the pattern. An Excel date
+    number in a cell without a date format is read with the workbook's date system (1900, or 1904
+    in a workbook that uses it, e.g. one from old Excel for Mac).
   - An empty cell, or one with only spaces, is `null`.
 - **Missing columns:** a mapped column that the Column check does not require (any column with the
   check off, a column without `*` under Required) and that is not in the file is left out of the
@@ -62,19 +65,24 @@ what that run did not cover.
   Column check on, this is reported in Column errors instead.
 - **Relations** (`company.name`): the related model is assumed to have the name of the relation
   (`Company`), as in the ActionsJS step. The step looks up the records whose `name` is one of the
-  file's values (200 values per request) and sets the relation to the id of the first match. A value
+  file's values (200 values per request) and sets the relation to the id of the first match. Text
+  is matched without the spaces around it (`Acme ` finds `Acme`). A value
   without a match sets the relation to `{}`, as the ActionsJS step did, and is counted in the Result.
   Give the column a `number` or `decimal` format when the related property is not text.
 - **Deduplication:** the existing records are looked up by the unique column's values (200 per
   request, as GraphQL variables, `in` for text, numbers and ids, `_or` of `eq` for decimals). Rows
-  with an empty unique value are skipped and counted in the Result. Two rows matching the same
-  existing record both update it. Two rows with the same new value create one record: the later
-  row's values (by the Update mapping, or the Import mapping if that is empty) go on top of the
-  earlier row's, as if the rows were imported one by one, and the Result counts the merged rows.
+  with an empty unique value are skipped and counted in the Result. A text value is matched, and
+  stored, without the spaces around it (`ann@x.nl ` updates `ann@x.nl`). Rows with the same value
+  are merged, as if the rows were imported one by one: two rows matching the same existing record
+  update it once, and two rows with the same new value create one record. The later row's values (by
+  the Update mapping, or the Import mapping if that is empty) go on top of the earlier row's, and the
+  Result counts the merged rows.
 - **CSV:** UTF-8 (a byte order mark is removed), UTF-16 with a byte order mark, and Windows-1252
   for files that are not valid UTF-8 (what Excel's "CSV (comma delimited)" writes on Windows).
   Quoted values may hold delimiters, quotes (`""`) and line breaks. Header names are trimmed. Rows
   with only empty values are skipped. Row numbers in errors are the line numbers in the file.
+- **Download:** files over 100 MB are refused. The connection times out after 30 seconds; a
+  server that connects but never sends the file is stopped only by the action's own time limit.
 - **Requests:** every lookup page and every write chunk is one Data API request, towards the Data
   API's rate limit.
 

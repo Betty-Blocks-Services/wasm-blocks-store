@@ -32,6 +32,8 @@ pub struct Table {
     pub headers: Vec<String>,
     /// The data rows. Rows with only empty cells are left out.
     pub rows: Vec<Row>,
+    /// The Excel workbook uses the 1904 date system: a date number counts from 1904-01-01.
+    pub excel_1904: bool,
 }
 
 /// The start of a zip file (xlsx, ods) and of an old binary Office file (xls).
@@ -55,15 +57,32 @@ fn decode(bytes: &[u8]) -> String {
     }
 }
 
-/// The 1-based line number of a byte offset (`\r\n`, `\n` and a lone `\r` each end a line).
-fn line_at(text: &str, offset: usize) -> usize {
-    let before = &text.as_bytes()[..offset.min(text.len())];
-    let lone_returns = before
-        .iter()
-        .enumerate()
-        .filter(|(index, byte)| **byte == b'\r' && before.get(index + 1) != Some(&b'\n'))
-        .count();
-    before.iter().filter(|byte| **byte == b'\n').count() + lone_returns + 1
+/// The line numbers of a text: where each line ends (`\r\n`, `\n` and a lone `\r` each end a
+/// line), found once, so the line of a record is a binary search and not a count from the start.
+/// A line end is the offset of its first byte: the csv crate gives a record after `\r\n` the
+/// offset of the `\n`.
+struct Lines {
+    ends: Vec<usize>,
+}
+
+impl Lines {
+    fn new(text: &str) -> Self {
+        let bytes = text.as_bytes();
+        let ends = bytes
+            .iter()
+            .enumerate()
+            .filter(|(index, byte)| {
+                **byte == b'\r' || **byte == b'\n' && (*index == 0 || bytes[index - 1] != b'\r')
+            })
+            .map(|(index, _)| index)
+            .collect();
+        Lines { ends }
+    }
+
+    /// The 1-based line number of a byte offset.
+    fn at(&self, offset: usize) -> usize {
+        self.ends.partition_point(|end| *end < offset) + 1
+    }
 }
 
 const DELIMITERS: &[u8; 4] = b",;\t|";
@@ -105,6 +124,7 @@ pub fn read_csv(bytes: &[u8], delimiter: Option<u8>) -> Result<Table, String> {
     }
     let text = decode(bytes);
     let delimiter = delimiter.unwrap_or_else(|| detect_delimiter(&text));
+    let lines = Lines::new(&text);
     let mut reader = csv::ReaderBuilder::new()
         .delimiter(delimiter)
         .has_headers(false)
@@ -117,7 +137,7 @@ pub fn read_csv(bytes: &[u8], delimiter: Option<u8>) -> Result<Table, String> {
         let record = record.map_err(|error| {
             let line = error
                 .position()
-                .map(|position| format!(" at line {}", line_at(&text, position.byte() as usize)))
+                .map(|position| format!(" at line {}", lines.at(position.byte() as usize)))
                 .unwrap_or_default();
             format!("The CSV file could not be read{line}: {error}")
         })?;
@@ -125,7 +145,7 @@ pub fn read_csv(bytes: &[u8], delimiter: Option<u8>) -> Result<Table, String> {
         // number is counted from the byte offset of the record.
         let number = record
             .position()
-            .map(|position| line_at(&text, position.byte() as usize))
+            .map(|position| lines.at(position.byte() as usize))
             .unwrap_or(0);
         if record.iter().all(|field| field.trim().is_empty()) {
             continue;
@@ -153,7 +173,11 @@ pub fn read_csv(bytes: &[u8], delimiter: Option<u8>) -> Result<Table, String> {
     }
 
     let headers = headers.ok_or("The import file is empty: it has no header row")?;
-    Ok(Table { headers, rows })
+    Ok(Table {
+        headers,
+        rows,
+        excel_1904: false,
+    })
 }
 
 /// Reads the first sheet of an Excel (xlsx, xlsm, xls) or OpenDocument (ods) file. The first row
@@ -164,6 +188,15 @@ pub fn read_excel(bytes: Vec<u8>) -> Result<Table, String> {
             "The import file could not be read as an Excel file ({error}): check that it is an xlsx, xls or ods file, or set Import file type to CSV"
         )
     })?;
+    // A date cell knows its date system, but a date number in a cell without a date format does
+    // not: the Date format converts it, with the workbook's date system.
+    let excel_1904 = match &workbook {
+        calamine::Sheets::Xls(workbook) => workbook.has_1904_epoch(),
+        calamine::Sheets::Xlsx(workbook) => workbook.has_1904_epoch(),
+        calamine::Sheets::Xlsb(workbook) => workbook.has_1904_epoch(),
+        // OpenDocument stores dates as text.
+        calamine::Sheets::Ods(_) => false,
+    };
     let range = workbook
         .worksheet_range_at(0)
         .ok_or("The Excel file has no sheets")?
@@ -189,7 +222,11 @@ pub fn read_excel(bytes: Vec<u8>) -> Result<Table, String> {
 
     let headers =
         headers.ok_or("The first sheet of the Excel file is empty: it has no header row")?;
-    Ok(Table { headers, rows })
+    Ok(Table {
+        headers,
+        rows,
+        excel_1904,
+    })
 }
 
 fn cell_of(data: &Data) -> Cell {
@@ -278,6 +315,34 @@ mod tests {
         assert_eq!(detect_delimiter("\"x;y;z\",b\n"), b',');
         assert_eq!(detect_delimiter("single"), b',');
         assert_eq!(detect_delimiter("a|b;c"), b';');
+    }
+
+    #[test]
+    fn line_numbers_count_every_kind_of_line_end() {
+        // Line 1 `a`, 2 `b`, 3 `c`, 4 empty, 5 `d`.
+        let text = "a\r\nb\rc\n\nd";
+        let lines = Lines::new(text);
+        let line_of = |needle: &str| lines.at(text.find(needle).unwrap());
+        assert_eq!(line_of("a"), 1);
+        assert_eq!(line_of("b"), 2);
+        assert_eq!(line_of("c"), 3);
+        assert_eq!(line_of("d"), 5);
+        assert_eq!(lines.at(0), 1);
+        assert_eq!(lines.at(text.len()), 5);
+    }
+
+    #[test]
+    fn a_large_csv_file_is_read_quickly() {
+        let mut csv = String::from("Name;Age\n");
+        for row in 0..200_000 {
+            csv.push_str(&format!("Person {row};{row}\n"));
+        }
+        let started = std::time::Instant::now();
+        let table = read_csv(csv.as_bytes(), None).unwrap();
+        assert_eq!(table.rows.len(), 200_000);
+        assert_eq!(table.rows[199_999].number, 200_001);
+        // Counting each row's line from the start of the file again grows with rows x file size.
+        assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
     }
 
     #[test]

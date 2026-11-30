@@ -190,8 +190,8 @@ pub struct Summary {
     pub updated: usize,
     /// Rows left out because their unique column was empty (deduplication only).
     pub skipped: usize,
-    /// Rows whose new unique value an earlier row of the file already has: merged into that
-    /// row's record instead of creating a second one (deduplication only).
+    /// Rows whose unique value an earlier row of the file already has: merged into that row's
+    /// record instead of creating or updating it a second time (deduplication only).
     pub merged: usize,
     pub unique_column: String,
     /// Relation values for which no related record was found.
@@ -387,12 +387,24 @@ fn import(table: &Table, params: &Params, request: Request) -> Result<Summary, S
         let mut values = RowValues::new();
         for (name, index) in &columns {
             let cell = row.cells.get(*index).unwrap_or(&crate::read::Cell::Empty);
-            let value = format::convert(cell, params.format_of(name)).map_err(|error| {
-                format!(
-                    "Row {}, column \"{name}\": {error}. Nothing was imported",
-                    row.number
-                )
-            })?;
+            let mut value = format::convert_in(cell, params.format_of(name), table.excel_1904)
+                .map_err(|error| {
+                    format!(
+                        "Row {}, column \"{name}\": {error}. Nothing was imported",
+                        row.number
+                    )
+                })?;
+            // The unique value is matched without the spaces around it, so it is stored that way:
+            // `ann@x.nl ` would otherwise not be found by the next import.
+            if params
+                .dedup
+                .as_ref()
+                .is_some_and(|(column, _)| column == name)
+                && let Value::String(text) = &mut value
+                && text.trim().len() != text.len()
+            {
+                *text = text.trim().to_string();
+            }
             values.insert(name.to_string(), value);
         }
         rows.push((row.number, values));
@@ -406,6 +418,8 @@ fn import(table: &Table, params: &Params, request: Request) -> Result<Summary, S
 
     // A new unique value -> the index of its record in `creates`.
     let mut created_keys: HashMap<String, usize> = HashMap::new();
+    // An existing unique value -> the index of its record in `updates`.
+    let mut updated_keys: HashMap<String, usize> = HashMap::new();
     let update_mapping = if params.update.is_empty() {
         &params.import
     } else {
@@ -472,9 +486,19 @@ fn import(table: &Table, params: &Params, request: Request) -> Result<Summary, S
             continue;
         };
         match (existing.get(&key), created_keys.get(&key)) {
+            // An earlier row updates the same record: one upsert per record, with this row's
+            // values on top, as if the rows were imported one by one. Two inputs with the same id
+            // in one upsertMany are not known to be applied in order.
+            (Some(_), _) if updated_keys.contains_key(&key) => {
+                let mut record = build(update_mapping, &mut summary.unmatched);
+                record.remove("id");
+                updates[updated_keys[&key]].1.extend(record);
+                summary.merged += 1;
+            }
             (Some(id), _) => {
                 let mut record = build(update_mapping, &mut summary.unmatched);
                 record.insert(String::from("id"), id.clone());
+                updated_keys.insert(key, updates.len());
                 updates.push((*number, record));
             }
             // The value is new, but an earlier row creates it: this row updates that record, as
@@ -555,10 +579,8 @@ fn filter_value(key: &str, kind: MatchKind, original: &Value) -> Value {
             Value::Number(_) => original.clone(),
             _ => Value::String(key.to_string()),
         },
-        MatchKind::Text => match original {
-            Value::String(_) => original.clone(),
-            _ => Value::String(key.to_string()),
-        },
+        // The key: the text without the spaces around it.
+        MatchKind::Text => Value::String(key.to_string()),
     }
 }
 
@@ -580,12 +602,13 @@ fn look_up_relations(
         };
         let kind = params.match_kind_of(&column.column);
         let mut values: Vec<(String, Value)> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for (_, row) in rows {
             let Some(value) = row.get(&column.column) else {
                 continue;
             };
             if let Some(key) = format::match_key(value, kind)
-                && !values.iter().any(|(existing, _)| *existing == key)
+                && seen.insert(key.clone())
             {
                 let filter = filter_value(&key, kind, value);
                 values.push((key, filter));
@@ -816,6 +839,7 @@ mod tests {
                         .collect(),
                 })
                 .collect(),
+            excel_1904: false,
         }
     }
 
@@ -967,7 +991,7 @@ mod tests {
             run_with(&table(&["Age"], &[&["1"], &["two"]]), &params, &mut mock).unwrap_err();
         assert_eq!(
             error,
-            "Row 3, column \"Age\": \"two\" is not a whole number. Nothing was imported"
+            "Row 3, column \"Age\": \"two\" is not a whole number (write it without thousands separators, e.g. 1000). Nothing was imported"
         );
         assert!(mock.mutations.is_empty());
     }
@@ -1204,6 +1228,76 @@ mod tests {
     }
 
     #[test]
+    fn rows_matching_the_same_record_update_it_once_and_spaces_do_not_count() {
+        let mut options = options(r#"{"Email": "email", "Name": "name", "Age": "age"}"#);
+        options.update_mapping = r#"{"Email": "email", "Age": "age"}"#;
+        options.deduplicate = true;
+        options.unique_column = Some("Email");
+        let params = Params::new(options).unwrap();
+        let mut mock = Mock::new(vec![("Person", json!({"id": 41, "email": "ann@x.nl"}))]);
+        let summary = run_with(
+            &table(
+                &["Email", "Name", "Age"],
+                &[
+                    &["ann@x.nl ", "Ann", "1"],
+                    &["new@x.nl\t", "Bob", "5"],
+                    &[" ann@x.nl", "Annie", "2"],
+                ],
+            ),
+            &params,
+            &mut mock,
+        )
+        .unwrap();
+        assert_eq!(
+            summary.text(),
+            "Records created: 1, records updated: 1; rows merged into an earlier row with the same \"Email\": 1"
+        );
+        // The values are looked up and stored without the spaces around them.
+        assert_eq!(
+            mock.queries[0].1,
+            json!({"where": {"email": {"in": ["ann@x.nl", "new@x.nl"]}}})
+        );
+        // One upsert for record 41, with the later row's values on top.
+        assert_eq!(
+            mock.mutations,
+            vec![
+                (
+                    "createManyPerson".into(),
+                    json!([{"email": "new@x.nl", "name": "Bob", "age": "5"}])
+                ),
+                (
+                    "upsertManyPerson".into(),
+                    json!([{"email": "ann@x.nl", "age": "2", "id": 41}])
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_relation_value_is_looked_up_without_the_spaces_around_it() {
+        let params =
+            Params::new(options(r#"{"Name": "name", "Company": "company.name"}"#)).unwrap();
+        let mut mock = Mock::new(vec![("Company", json!({"id": 7, "name": "Acme"}))]);
+        run_with(
+            &table(
+                &["Name", "Company"],
+                &[&["Ann", "Acme "], &["Bob", " Acme"]],
+            ),
+            &params,
+            &mut mock,
+        )
+        .unwrap();
+        assert_eq!(
+            mock.queries[0].1,
+            json!({"where": {"name": {"in": ["Acme"]}}})
+        );
+        assert_eq!(
+            mock.mutations[0].1,
+            json!([{"name": "Ann", "company": 7}, {"name": "Bob", "company": 7}])
+        );
+    }
+
+    #[test]
     fn a_file_without_mapped_columns_is_listed_once_without_empty_headers() {
         let params = checked(r#"{"Name": "name", "Age": "age"}"#, "", ColumnCheck::Exact);
         assert_eq!(
@@ -1309,7 +1403,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             summary.text(),
-            "Records created: 1, records updated: 2; rows skipped because \"Code\" is empty: 1"
+            "Records created: 1, records updated: 1; rows skipped because \"Code\" is empty: 1; rows merged into an earlier row with the same \"Code\": 1"
         );
         // Numbers are sent as numbers and each value once.
         assert_eq!(
@@ -1325,10 +1419,8 @@ mod tests {
                 ),
                 (
                     "upsertManyPerson".into(),
-                    json!([
-                        {"id": 41, "displayName": "Old", "imported": true},
-                        {"id": 41, "displayName": "Again", "imported": true},
-                    ])
+                    // `2` and `2.0` are one record: one upsert, the later row's values on top.
+                    json!([{"id": 41, "displayName": "Again", "imported": true}])
                 ),
             ]
         );

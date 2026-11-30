@@ -1,9 +1,17 @@
 //! Downloads the import file over `wasi:http`.
 
+use std::time::Duration;
+
 use serde_json::Value;
 use waki::Client;
 
 const MAX_REDIRECTS: usize = 5;
+/// Larger files are refused before they fill the component's memory. The rows of a file this size
+/// take minutes to write, close to the time an action may run.
+const MAX_FILE_BYTES: usize = 100 * 1024 * 1024;
+/// A server that does not answer fails the step instead of the action hanging. `waki` has no
+/// timeout for the response itself, only for the connection.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The URL of the Import file option, a Value option (`betty-value`, JSON) that takes a file or
 /// text. A file arrives as `{"name": ..., "url": ...}` (the shape the native Send Mail step reads
@@ -107,7 +115,11 @@ fn resolve(from: &str, location: &str) -> String {
 pub fn download(url: &str) -> Result<Vec<u8>, String> {
     let mut current = url.to_string();
     for _ in 0..=MAX_REDIRECTS {
-        let response = Client::new().get(&encode(&current)).send().map_err(|error| {
+        let response = Client::new()
+            .get(&encode(&current))
+            .connect_timeout(CONNECT_TIMEOUT)
+            .send()
+            .map_err(|error| {
             format!(
                 "Downloading the import file failed: {error}. Check that the URL is correct and reachable"
             )
@@ -128,18 +140,60 @@ pub fn download(url: &str) -> Result<Vec<u8>, String> {
                 "Downloading the import file failed with HTTP {status}. Check that the URL is correct and still valid (a signed file URL expires)"
             ));
         }
-        return response
-            .body()
-            .map_err(|error| format!("Reading the downloaded import file failed: {error}"));
+        let length = response
+            .header("content-length")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u64>().ok());
+        if length.is_some_and(|length| length > MAX_FILE_BYTES as u64) {
+            return Err(too_large());
+        }
+        return read_body(MAX_FILE_BYTES, || {
+            response
+                .chunk(1024 * 1024)
+                .map_err(|error| format!("Reading the downloaded import file failed: {error}"))
+        });
     }
     Err(format!(
         "Downloading the import file failed: more than {MAX_REDIRECTS} redirects"
     ))
 }
 
+fn too_large() -> String {
+    format!(
+        "The import file is larger than {} MB: split it into smaller files",
+        MAX_FILE_BYTES / 1024 / 1024
+    )
+}
+
+/// The body read chunk by chunk, an error as soon as it is larger than `limit` (a server can
+/// leave out the length, or send more than it says).
+fn read_body(
+    limit: usize,
+    mut next: impl FnMut() -> Result<Option<Vec<u8>>, String>,
+) -> Result<Vec<u8>, String> {
+    let mut body = Vec::new();
+    while let Some(chunk) = next()? {
+        body.extend_from_slice(&chunk);
+        if body.len() > limit {
+            return Err(too_large());
+        }
+    }
+    Ok(body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_body_over_the_limit_is_refused() {
+        let chunks = || {
+            let mut chunks = vec![b"abc".to_vec(), b"def".to_vec()].into_iter();
+            move || Ok(chunks.next())
+        };
+        assert_eq!(read_body(6, chunks()).unwrap(), b"abcdef");
+        assert!(read_body(5, chunks()).unwrap_err().contains("larger than"));
+    }
 
     #[test]
     fn urls_must_be_http() {

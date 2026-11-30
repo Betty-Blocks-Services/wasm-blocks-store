@@ -347,8 +347,10 @@ fn output(kind: DateKind, datetime: NaiveDateTime) -> Value {
     Value::String(text)
 }
 
-fn excel_serial(serial: f64) -> Option<NaiveDateTime> {
-    ExcelDateTime::new(serial, ExcelDateTimeType::DateTime, false).as_datetime()
+/// An Excel serial date number: days since 1899-12-30, or since 1904-01-01 in a workbook that
+/// uses the 1904 date system (an option in Excel, the default in old Excel for Mac).
+fn excel_serial(serial: f64, excel_1904: bool) -> Option<NaiveDateTime> {
+    ExcelDateTime::new(serial, ExcelDateTimeType::DateTime, excel_1904).as_datetime()
 }
 
 fn convert_date(
@@ -356,15 +358,15 @@ fn convert_date(
     kind: DateKind,
     pattern: &str,
     tokens: &[Token],
+    excel_1904: bool,
 ) -> Result<Value, String> {
     let datetime = match cell {
         Cell::DateTime(datetime) => *datetime,
         // A date in an Excel cell that is not formatted as a date: its serial number.
-        Cell::Integer(serial) => {
-            excel_serial(*serial as f64).ok_or_else(|| format!("{serial} is not a date"))?
-        }
+        Cell::Integer(serial) => excel_serial(*serial as f64, excel_1904)
+            .ok_or_else(|| format!("{serial} is not a date"))?,
         Cell::Number(serial) => {
-            excel_serial(*serial).ok_or_else(|| format!("{serial} is not a date"))?
+            excel_serial(*serial, excel_1904).ok_or_else(|| format!("{serial} is not a date"))?
         }
         Cell::Text(text) => {
             let parts = read_parts(text, tokens);
@@ -413,6 +415,28 @@ fn whole_number(number: f64) -> Option<i64> {
     (number.fract() == 0.0 && number.abs() < 9.0e15).then_some(number as i64)
 }
 
+/// A whole number written as text: digits, or digits with a fraction of zeros (`12.0`, `12,00`).
+/// Not `1.000`, which is 1000 with a thousands separator in one file and 1 in another, and not
+/// `1e3`.
+fn whole_number_text(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let text = text.strip_prefix('+').unwrap_or(text);
+    let (whole, fraction) = match text.find(['.', ',']) {
+        Some(index) => (&text[..index], &text[index + 1..]),
+        None => (text, ""),
+    };
+    let digits = whole.strip_prefix('-').unwrap_or(whole);
+    let valid = !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && fraction.bytes().all(|b| b == b'0')
+        && fraction.len() != 3
+        && !(text.len() > whole.len() && fraction.is_empty());
+    if !valid {
+        return None;
+    }
+    whole.parse::<i64>().ok()
+}
+
 /// A number written with `.` or `,` as the decimal separator, as a decimal string with a `.`.
 /// When both occur, the last one is the decimal separator and the other one groups thousands
 /// (`1.234,56` and `1,234.56`). Several of the same are thousands separators (`1.234.567`).
@@ -457,7 +481,13 @@ fn decimal_text(text: &str) -> Option<String> {
 
 /// The value of a cell for the Data API. An empty cell is `null`. An error message does not name
 /// the row or the column; the caller adds them.
+#[cfg(test)]
 pub fn convert(cell: &Cell, format: Option<&Format>) -> Result<Value, String> {
+    convert_in(cell, format, false)
+}
+
+/// [`convert`] for a cell of a workbook that uses the 1904 date system when `excel_1904` is on.
+pub fn convert_in(cell: &Cell, format: Option<&Format>, excel_1904: bool) -> Result<Value, String> {
     match cell {
         Cell::Empty => return Ok(Value::Null),
         Cell::Error(error) => return Err(format!("the cell has the error {error}")),
@@ -499,18 +529,15 @@ pub fn convert(cell: &Cell, format: Option<&Format>) -> Result<Value, String> {
             let number = match cell {
                 Cell::Integer(number) => Some(*number),
                 Cell::Number(number) => whole_number(*number),
-                Cell::Text(text) => {
-                    let text = text.trim();
-                    let text = text.strip_prefix('+').unwrap_or(text);
-                    text.parse::<i64>()
-                        .ok()
-                        .or_else(|| text.parse::<f64>().ok().and_then(whole_number))
-                }
+                Cell::Text(text) => whole_number_text(text),
                 _ => None,
             };
-            number
-                .map(integer)
-                .ok_or_else(|| format!("\"{}\" is not a whole number", cell_text(cell)))
+            number.map(integer).ok_or_else(|| {
+                format!(
+                    "\"{}\" is not a whole number (write it without thousands separators, e.g. 1000)",
+                    cell_text(cell)
+                )
+            })
         }
         Some(Format::Checkbox) => {
             let value = match cell {
@@ -537,7 +564,7 @@ pub fn convert(cell: &Cell, format: Option<&Format>) -> Result<Value, String> {
             kind,
             pattern,
             tokens,
-        }) => convert_date(cell, *kind, pattern, tokens),
+        }) => convert_date(cell, *kind, pattern, tokens, excel_1904),
     }
 }
 
@@ -562,7 +589,8 @@ pub enum MatchKind {
 }
 
 /// The text two equal values share: `12`, `"12"` and `12.0` are all `12` for a number or a
-/// decimal (and `12.50` is `12.5` for a decimal). Text is compared exactly. `None` for `null`.
+/// decimal (and `12.50` is `12.5` for a decimal). Text is compared without the spaces around it
+/// (a cell is often `ann@x.nl ` in a file), otherwise exactly. `None` for `null`.
 pub fn match_key(value: &Value, kind: MatchKind) -> Option<String> {
     let text = match value {
         Value::Null => return None,
@@ -572,7 +600,7 @@ pub fn match_key(value: &Value, kind: MatchKind) -> Option<String> {
         other => other.to_string(),
     };
     match kind {
-        MatchKind::Text => Some(text),
+        MatchKind::Text => Some(text.trim().to_string()),
         MatchKind::Number | MatchKind::Decimal => Some(
             plain_number(text.trim())
                 .or_else(|| text.trim().parse::<f64>().ok().map(number_text))
@@ -786,6 +814,15 @@ mod tests {
             convert(&Cell::Integer(45322), Some(&format("Date"))).unwrap(),
             json!("2024-01-31")
         );
+        // In a workbook with the 1904 date system, 2024-01-31 is 1462 days less.
+        assert_eq!(
+            convert_in(&Cell::Integer(43860), Some(&format("Date")), true).unwrap(),
+            json!("2024-01-31")
+        );
+        assert_eq!(
+            convert_in(&Cell::Number(43860.5), Some(&format("Datetime, d")), true).unwrap(),
+            json!("2024-01-31 12:00:00")
+        );
     }
 
     #[test]
@@ -827,9 +864,24 @@ mod tests {
         );
         assert_eq!(
             convert_text("12.5", "number").unwrap_err(),
-            "\"12.5\" is not a whole number"
+            "\"12.5\" is not a whole number (write it without thousands separators, e.g. 1000)"
         );
         assert!(convert_text("abc", "number").is_err());
+        assert_eq!(convert_text("+7", "number").unwrap(), json!(7));
+        assert_eq!(convert_text("12,00", "number").unwrap(), json!(12));
+        // 1000 or 1, depending on the file: not guessed.
+        for unclear in [
+            "1.000",
+            "1,000",
+            "1.234.567",
+            "1e3",
+            "12.",
+            ".0",
+            "1.5e2",
+            "0x10",
+        ] {
+            assert!(convert_text(unclear, "number").is_err(), "{unclear}");
+        }
     }
 
     #[test]
@@ -884,6 +936,10 @@ mod tests {
             Some("12.5".into())
         );
         assert_eq!(match_key(&json!("Ab"), MatchKind::Text), Some("Ab".into()));
+        assert_eq!(
+            match_key(&json!(" ann@x.nl\t"), MatchKind::Text),
+            Some("ann@x.nl".into())
+        );
         assert_eq!(match_key(&Value::Null, MatchKind::Text), None);
     }
 }
