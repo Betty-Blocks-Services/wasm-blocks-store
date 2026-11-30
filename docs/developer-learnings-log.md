@@ -8,6 +8,26 @@ Each entry: the fact, how it was found, and where it should eventually land in t
 
 ---
 
+## An optional Property option with nothing selected arrives as `null`: declare it `option<list<betty-property-path>>`, not `list<...>` (2026-11-30)
+
+**Fact:** `import-records` 1.0 has a Property option (`"type": "Property", "model": "model"`, not required) typed `list<betty-property-path>` in the WIT, the type native Upsert uses for its required Unique By option. With a property selected, the step got a list with that property's `name` and `kind`, and deduplication worked for an email property and for the id property (the id can be selected in the Property option). With **no property selected**, the action failed before the step ran:
+
+```json
+{ "errors": [ { "extensions": { "runtime": "wasmcloud", "statusCode": 400, "type": "ACTION RUN ERROR" }, "message": "can't access property \"length\", vec26 is null" } ] }
+```
+
+The platform passes `null` for the empty option, and the generated code that lowers the arguments into the component reads `.length` of it. Declaring the parameter `option<list<betty-property-path>>` lets `null` through as `none`.
+
+**How found:** canvas runs of `import-records` with Deduplicate records on (email property, id property) and off with no property selected.
+
+**Why it matters:** a parameter for an option that is not required must be an `option<...>` in the WIT, whatever its type; a plain `list<...>` or record only works when the option always has a value. The error names a generated variable (`vec26`), not the option, so it is hard to trace. The `name` and `kind` strings the option sends (database name or camelCase, which kind for the id) were not recorded in this run.
+
+**Where this lands:** the crash course's section on option types and WIT parameters, and `import-records/1.0/README.md`.
+
+**Status:** the `null` failure was observed on a canvas, 2026-11-30. The `option<list<...>>` fix passes the local tests and has not been run on a canvas yet.
+
+---
+
 ## A file property in a Value option arrives as an object with its `url`; with debug logging on, the action then answers with an empty wasmcloud 500 after the step succeeded (2026-11-29)
 
 **Fact:** `import-records` 1.0 takes its import file through a Value option with `allowedKinds: ["STRING", "FILE"]`, typed `betty-value` (a JSON string) in the WIT. On the canvas, both a file property of a record and a URL as text worked: the step read the file property's `url` (the `{"name": ..., "url": ...}` shape the native Send Mail step reads) and imported the file.

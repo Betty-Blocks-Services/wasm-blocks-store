@@ -170,14 +170,14 @@ the duplicate lookup query (which declares `$where: <Model>FilterInput`), and th
 Confirmed on a canvas on 2026-11-29: a file property and a URL as text in the Import file option.
 Still to check:
 
-- **The Unique property option**: the step expects the selected property as a list with one
-  `betty-property-path` (`name`, `kind`), as native Upsert's Unique By gets it. Check that `name`
-  matches the Import mapping (the step accepts `first_name` and `firstName`), which `kind` strings
-  arrive (`INTEGER`, `PRICE`, ...; an unknown kind fails the step with its name), whether the id
-  property can be selected and with which kind, and that Deduplicate off with no property selected
-  runs. The picker offers only the kinds the function.json schema allows (string, text, email
-  address, URL, list, integer, serial, decimal, price), so a phone number or IBAN property cannot be
-  selected.
+- **The Unique property option** with no property selected: the platform passes `null`, which
+  failed the action as long as the parameter was a plain `list<betty-property-path>` (`can't access
+  property "length", vec26 is null`, 2026-11-30). It is now `option<list<...>>`; check that
+  Deduplicate off with no property selected runs. Confirmed on a canvas on 2026-11-30:
+  deduplication on an email property and on the id property (which can be selected). Not checked:
+  a number, decimal or price property. The picker offers only the kinds the function.json schema
+  allows (string, text, email address, URL, list, integer, serial, decimal, price), so a phone
+  number or IBAN property cannot be selected.
 
 - **An action input variable of kind File** (a file uploaded in a form, not stored in a record) as
   the Import file: if it holds a reference rather than a URL, the step cannot download it and says

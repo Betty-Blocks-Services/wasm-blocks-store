@@ -47,7 +47,7 @@ impl Guest for ImportRecords {
         format_mapping: JsonString,
         default_mapping: JsonString,
         deduplicate: Option<bool>,
-        unique_property: Vec<BettyPropertyPath>,
+        unique_property: Option<Vec<BettyPropertyPath>>,
         update_mapping: JsonString,
         column_check: WitColumnCheck,
     ) -> Result<ImportResult, String> {
@@ -59,10 +59,13 @@ impl Guest for ImportRecords {
             default_mapping: &default_mapping,
             deduplicate: deduplicate.unwrap_or(false),
             // One property is selected; a path of several would be a property of a relation.
-            unique_property: unique_property.last().map(|property| UniqueProperty {
-                name: &property.name,
-                kind: &property.kind,
-            }),
+            unique_property: unique_property
+                .as_deref()
+                .and_then(<[_]>::last)
+                .map(|property| UniqueProperty {
+                    name: &property.name,
+                    kind: &property.kind,
+                }),
             update_mapping: &update_mapping,
             column_check: match column_check {
                 WitColumnCheck::Off => ColumnCheck::Off,

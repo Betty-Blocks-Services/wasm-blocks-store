@@ -57,8 +57,10 @@ interface import-records {
         default-mapping: json-string,
         deduplicate: option<bool>,
         // A Property option of the Import model: the selected property (a list, as native Upsert's
-        // Unique By gets it), with its name and kind. Empty when none is selected.
-        unique-property: list<betty-property-path>,
+        // Unique By gets it), with its name and kind. An option: with no property selected the
+        // platform passes null, which a plain list cannot take (the action fails before the step
+        // runs: `can't access property "length", vec26 is null`).
+        unique-property: option<list<betty-property-path>>,
         update-mapping: json-string,
         column-check: column-check,
     ) -> result<import-result, string>;
