@@ -1,0 +1,359 @@
+//! Reads the PDF files to merge from the collection's records. The collection parsing is the same
+//! as in the ZIP step, which was run on a canvas with this option shape.
+
+use serde_json::Value;
+
+/// The most files one merge may hold. Every file is its own download, so this keeps a single run
+/// bounded; not a measured platform limit. The same number as the ZIP step's.
+pub const MAX_FILES: usize = 1000;
+
+#[derive(Debug, PartialEq)]
+pub struct FileToMerge {
+    /// The file name, for error messages (the record's file name, or the end of its URL).
+    pub name: String,
+    pub url: String,
+    /// The record's position in the collection, counting from 1, for error messages.
+    pub record: usize,
+}
+
+/// `text` with `%XX` escapes decoded, or `text` itself when the result is not UTF-8.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let hex = bytes
+            .get(index + 1..index + 3)
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match (bytes[index], hex) {
+            (b'%', Some(byte)) => {
+                decoded.push(byte);
+                index += 3;
+            }
+            (byte, _) => {
+                decoded.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8(decoded).unwrap_or_else(|_| text.to_string())
+}
+
+/// The last path segment of a URL, without its query string and percent-decoded, for a file that
+/// has no name.
+fn name_from_url(url: &str) -> Option<String> {
+    let path = url.split(['?', '#']).next()?;
+    let name = path.rsplit('/').next()?;
+    (!name.is_empty()).then(|| percent_decode(name))
+}
+
+/// The start of `text`, for an error message that shows what arrived.
+pub fn preview(text: &str) -> String {
+    let mut end = text.len().min(200);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    if end < text.len() {
+        format!("{}...", &text[..end])
+    } else {
+        text.to_string()
+    }
+}
+
+/// The records of the collection, each as a JSON object in text. The option is a Value option
+/// limited to collections, so the value arrives as JSON: an object with a `data` list, or a bare
+/// list. A record may be an object or a JSON string holding one.
+pub fn records_in_collection(collection: &str) -> Result<Vec<String>, String> {
+    let value: Value = serde_json::from_str(collection).map_err(|error| {
+        format!(
+            "\"Collection to read PDFs from\" is not valid JSON ({error}); it starts with: {}",
+            preview(collection)
+        )
+    })?;
+    let items = match value {
+        Value::Array(items) => items,
+        Value::Object(mut fields) => match fields.remove("data") {
+            Some(Value::Array(items)) => items,
+            Some(Value::Null) | None => {
+                return Err(format!(
+                    "the collection arrived without its records — check that \"Collection to read PDFs from\" is set to a collection. It arrived as: {}",
+                    preview(collection)
+                ));
+            }
+            Some(other) => {
+                return Err(format!(
+                    "the collection's \"data\" is not a list; it arrived as: {}",
+                    preview(&other.to_string())
+                ));
+            }
+        },
+        Value::Null => {
+            return Err(String::from(
+                "\"Collection to read PDFs from\" is empty — select a collection",
+            ));
+        }
+        other => {
+            return Err(format!(
+                "\"Collection to read PDFs from\" is not a collection; it arrived as: {}",
+                preview(&other.to_string())
+            ));
+        }
+    };
+    Ok(items
+        .into_iter()
+        .map(|item| match item {
+            Value::String(text) => text,
+            other => other.to_string(),
+        })
+        .collect())
+}
+
+/// True for a value that means "no file": `null`, `{}`, or an object whose `url` and `name` are
+/// both missing, `null` or empty.
+fn is_no_file(value: &Value) -> bool {
+    let blank = |field: Option<&Value>| match field {
+        None | Some(Value::Null) => true,
+        Some(Value::String(text)) => text.is_empty(),
+        Some(_) => false,
+    };
+    match value {
+        Value::Null => true,
+        Value::Object(fields) => blank(fields.get("url")) && blank(fields.get("name")),
+        _ => false,
+    }
+}
+
+/// Collects the file in `property` of every record, in the order of the collection. Records
+/// without a file (see [`is_no_file`]) are skipped. Fails when the collection is empty, when the
+/// property is missing from every record, when a value is not a file (an object with a `url`), and
+/// when no record has a file: a merged PDF needs at least one page.
+pub fn files_in_records(records: &[String], property: &str) -> Result<Vec<FileToMerge>, String> {
+    if records.is_empty() {
+        return Err(String::from(
+            "the collection has no records, so there is no PDF to merge — check the collection's filter, or add a Condition step that skips this step when the collection is empty",
+        ));
+    }
+    let mut files = Vec::new();
+    let mut property_seen = false;
+    let mut first_keys = None;
+    for (index, record) in records.iter().enumerate() {
+        let number = index + 1;
+        let record: Value = serde_json::from_str(record).map_err(|error| {
+            format!(
+                "record {number} of the collection is not valid JSON ({error}); it starts with: {}",
+                preview(record)
+            )
+        })?;
+        let Some(fields) = record.as_object() else {
+            return Err(format!(
+                "record {number} of the collection is not a JSON object; it starts with: {}",
+                preview(&record.to_string())
+            ));
+        };
+        if first_keys.is_none() {
+            first_keys = Some(fields.keys().cloned().collect::<Vec<_>>().join(", "));
+        }
+        let Some(value) = fields.get(property) else {
+            continue;
+        };
+        property_seen = true;
+        if is_no_file(value) {
+            continue;
+        }
+        let url = value
+            .get("url")
+            .and_then(Value::as_str)
+            .filter(|url| !url.is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "the value of \"{property}\" in record {number} is not a file with a URL; it is: {} — check that \"Property to read PDFs from\" is a file property",
+                    preview(&value.to_string())
+                )
+            })?;
+        if files.len() == MAX_FILES {
+            return Err(format!(
+                "the collection has more than {MAX_FILES} files, the most this step merges in one run — split the collection, for example with a filter or a limit"
+            ));
+        }
+        let name = value
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .or_else(|| name_from_url(url))
+            .unwrap_or_else(|| String::from("file"));
+        files.push(FileToMerge {
+            name: preview(&name),
+            url: url.to_string(),
+            record: number,
+        });
+    }
+    if !property_seen {
+        return Err(format!(
+            "the records in the collection have no property \"{property}\" (found: {}) — check that \"Property to read PDFs from\" belongs to the model of the collection",
+            first_keys.unwrap_or_default()
+        ));
+    }
+    if files.is_empty() {
+        return Err(format!(
+            "0 of {} records had a file in \"{property}\", so there is no PDF to merge — check that \"Property to read PDFs from\" is the property that holds the PDFs, and that the records have files",
+            records.len()
+        ));
+    }
+    Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(value: Value) -> String {
+        value.to_string()
+    }
+
+    #[test]
+    fn reads_name_and_url_in_order_and_skips_records_without_a_file() {
+        let records = [
+            record(
+                serde_json::json!({"id": 1, "file": {"name": "a.pdf", "url": "https://x/a.pdf?sig=1"}}),
+            ),
+            record(serde_json::json!({"id": 2, "file": null})),
+            record(serde_json::json!({"id": 3, "file": {}})),
+            record(serde_json::json!({"id": 4, "file": {"name": null, "url": null}})),
+            record(
+                serde_json::json!({"id": 5, "file": {"url": "https://x/files/b%20c.pdf?sig=2"}}),
+            ),
+            record(serde_json::json!({"id": 6, "file": {"name": " ", "url": "https://x/"}})),
+        ];
+        let files = files_in_records(&records, "file").unwrap();
+        assert_eq!(
+            files,
+            [
+                FileToMerge {
+                    name: "a.pdf".into(),
+                    url: "https://x/a.pdf?sig=1".into(),
+                    record: 1,
+                },
+                FileToMerge {
+                    name: "b c.pdf".into(),
+                    url: "https://x/files/b%20c.pdf?sig=2".into(),
+                    record: 5,
+                },
+                FileToMerge {
+                    name: "file".into(),
+                    url: "https://x/".into(),
+                    record: 6,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wrong_property_is_a_clear_error() {
+        let records = [record(
+            serde_json::json!({"id": 1, "document": {"name": "a", "url": "https://x/a"}}),
+        )];
+        let error = files_in_records(&records, "file").unwrap_err();
+        assert!(error.contains("no property \"file\""), "error was: {error}");
+        assert!(error.contains("document"), "error was: {error}");
+    }
+
+    #[test]
+    fn records_without_any_file_are_an_error() {
+        let records = [
+            record(serde_json::json!({"id": 1, "file": null})),
+            record(serde_json::json!({"id": 2, "file": {}})),
+        ];
+        let error = files_in_records(&records, "file").unwrap_err();
+        assert!(
+            error.contains("0 of 2 records had a file in \"file\""),
+            "error was: {error}"
+        );
+    }
+
+    #[test]
+    fn an_empty_collection_is_an_error() {
+        let error = files_in_records(&[], "file").unwrap_err();
+        assert!(error.contains("has no records"), "error was: {error}");
+    }
+
+    #[test]
+    fn a_value_that_is_not_a_file_is_an_error() {
+        for value in [
+            serde_json::json!("https://x/a.pdf"),
+            serde_json::json!(5),
+            serde_json::json!({"name": "a.pdf"}),
+            serde_json::json!({"name": "a.pdf", "url": 5}),
+        ] {
+            let records = [
+                record(serde_json::json!({"file": {"name": "ok", "url": "https://x/ok"}})),
+                record(serde_json::json!({ "file": value })),
+            ];
+            let error = files_in_records(&records, "file").unwrap_err();
+            assert!(
+                error.contains("in record 2 is not a file with a URL"),
+                "for {value}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bad_record_is_named_and_shortened() {
+        let records = [
+            record(serde_json::json!({"file": null})),
+            serde_json::json!("x".repeat(5_000_000)).to_string(),
+        ];
+        let error = files_in_records(&records, "file").unwrap_err();
+        assert!(
+            error.starts_with("record 2 of the collection is not a JSON object"),
+            "{error}"
+        );
+        assert!(error.len() < 400, "error is {} bytes", error.len());
+    }
+
+    #[test]
+    fn reads_records_from_every_collection_shape() {
+        let record = r#"{"id":1}"#;
+        for collection in [
+            r#"{"data":[{"id":1}]}"#,
+            r#"{"model":{"name":"Document"},"data":[{"id":1}]}"#,
+            r#"{"data":["{\"id\":1}"]}"#,
+            r#"[{"id":1}]"#,
+        ] {
+            assert_eq!(
+                records_in_collection(collection).unwrap(),
+                [record],
+                "for {collection}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unexpected_collection_shape_shows_what_arrived() {
+        for (collection, expected) in [
+            (r#"{"model":{"name":"Document"}}"#, "without its records"),
+            (r#"{"data":null}"#, "without its records"),
+            (r#"{"data":5}"#, "not a list"),
+            ("null", "is empty"),
+            ("42", "not a collection"),
+            ("not json", "not valid JSON"),
+        ] {
+            let error = records_in_collection(collection).unwrap_err();
+            assert!(error.contains(expected), "for {collection}: {error}");
+        }
+    }
+
+    #[test]
+    fn the_file_limit_counts_only_records_with_a_file() {
+        let with_file = record(serde_json::json!({"file": {"url": "https://x/a"}}));
+        let without_file = record(serde_json::json!({"file": null}));
+        let mut records = vec![without_file; 5];
+        records.extend(std::iter::repeat_n(with_file.clone(), MAX_FILES));
+        assert_eq!(files_in_records(&records, "file").unwrap().len(), MAX_FILES);
+        records.push(with_file);
+        let error = files_in_records(&records, "file").unwrap_err();
+        assert!(error.contains("more than 1000 files"), "error was: {error}");
+    }
+}

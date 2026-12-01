@@ -8,6 +8,20 @@ Each entry: the fact, how it was found, and where it should eventually land in t
 
 ---
 
+## PDFs can be merged in a Wasm step with `lopdf` (no default features), and `FilePDFIcon` is a valid step icon (2026-11-30)
+
+**Fact:** the `pdf-merge` step merges the PDF files of a collection with [`lopdf`](https://crates.io/crates/lopdf) 0.47, built with `default-features = false` (no `rayon` threads, no system clock) for `wasm32-wasip2`, and stores the result through `betty-blocks-types:upload-file@4.0.0`. On a canvas it merged the PDFs of a collection and the result was stored. The icon name `FilePDFIcon` (the pattern of the ZIP step's `FileZIPIcon`) shows on the canvas. When merging, copy the page attributes a page inherits from its page tree (`Resources`, `MediaBox`, `CropBox`, `Rotate`) onto the page before giving it a new parent, or its fonts and page size are lost; `lopdf`'s own merge example does this.
+
+**How found:** building and canvas-testing `pdf-merge` 1.0, the Wasm counterpart of the classic action step `pdf_merge`, which has no current-generation step.
+
+**Why it matters:** PDF manipulation (merging, and likely splitting or stamping) is possible in a custom Wasm step without C code. The classic `pdf_merge` options map onto a Value option limited to collections, a file property, and an upload to a target file property; its "store as download" has no Wasm counterpart.
+
+**Where this lands:** `functions/pdf-merge/1.0/README.md`, and the crash course's section on files in a step.
+
+**Status:** confirmed on a canvas, 2026-11-30.
+
+---
+
 ## The Data API reads backslashes inside a string literally: no \u or \n decoding, and no error for an invalid escape (2026-10-24)
 
 **Fact:** three filters on one record, run through the `data-api-query` step on a production-zone app, with the text typed into the Query option:

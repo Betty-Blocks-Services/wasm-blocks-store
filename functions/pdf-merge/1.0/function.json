@@ -1,0 +1,110 @@
+{
+  "description": "Merges the PDF files of a collection into one PDF, in the order of the collection, and returns a file reference. Save the reference with a Create or Update step: this step does not store it in a record.",
+  "label": "Merge PDFs",
+  "category": "Misc",
+  "icon": {
+    "name": "FilePDFIcon",
+    "color": "Orange"
+  },
+  "options": [
+    {
+      "meta": {
+        "type": "Value",
+        "allowedKinds": [
+          "COLLECTION"
+        ],
+        "allowLazyCollection": false,
+        "validations": {
+          "required": true
+        }
+      },
+      "name": "collection",
+      "label": "Collection to read PDFs from",
+      "info": "A collection variable with the records whose PDF files are merged, in the order of the collection: sort it to set the page order. Records without a file are skipped."
+    },
+    {
+      "meta": {
+        "type": "Property",
+        "model": "collection",
+        "allowedKinds": [
+          "FILE"
+        ],
+        "validations": {
+          "required": true
+        }
+      },
+      "configuration": {
+        "dependsOn": [
+          {
+            "option": "collection",
+            "action": "CLEAR"
+          }
+        ]
+      },
+      "name": "property-source",
+      "label": "Property to read PDFs from",
+      "info": "The file property of the collection's model that holds the PDF files. A file that is not a PDF fails the step and names the record."
+    },
+    {
+      "meta": {
+        "type": "Model",
+        "validations": {
+          "required": true
+        }
+      },
+      "name": "model-target",
+      "label": "Model to save file into",
+      "info": "The model of the Create or Update step that saves the merged PDF. The file reference only fits that model and property."
+    },
+    {
+      "meta": {
+        "type": "Property",
+        "model": "model-target",
+        "allowedKinds": [
+          "FILE"
+        ],
+        "validations": {
+          "required": true
+        }
+      },
+      "configuration": {
+        "dependsOn": [
+          {
+            "option": "model-target",
+            "action": "CLEAR"
+          }
+        ]
+      },
+      "name": "property-target",
+      "label": "Property to save file into",
+      "info": "The file property the merged PDF will be saved in by the Create or Update step after this one."
+    },
+    {
+      "meta": {
+        "type": "Text",
+        "default": "merged",
+        "validations": {
+          "required": true
+        }
+      },
+      "name": "file-name",
+      "label": "Name for the PDF file",
+      "info": "The file name of the merged PDF; .pdf is added unless the name already ends in it."
+    },
+    {
+      "meta": {
+        "type": "Output",
+        "validations": {
+          "required": true
+        },
+        "output": {
+          "type": "Text"
+        }
+      },
+      "name": "reference",
+      "label": "As",
+      "info": "The file reference of the merged PDF. Put it in the file property with a Create or Update step."
+    }
+  ],
+  "yields": "NONE"
+}
