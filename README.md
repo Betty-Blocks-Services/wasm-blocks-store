@@ -8,19 +8,13 @@ other Betty Blocks developers, rather than living forever in someone's local san
 This is a sibling to, not a replacement for, Betty Blocks' own
 [`bettyblocks/block-store-wasm-components`](https://github.com/bettyblocks/block-store-wasm-components) —
 that repo is the product team's own shipped examples and is the best reference for
-current `function.json`/WIT/Rust patterns. This repo is for steps that don't exist
-there: original custom steps solving a real need, built and maintained by the
-community.
+current `function.json`/WIT/Rust patterns. This repo is for custom steps solving a
+real need, built and maintained by the community.
 
 ## What belongs here
 
 Only **completed, working** steps. Concretely, before something lands on `main`:
 
-- It's genuinely a new step — not a verbatim or near-verbatim copy of a component
-  that already ships as a native or Block Store step (those already exist; porting
-  one for learning purposes is great practice, but it isn't community contribution),
-  and not something that already exists as a generic, portable component on
-  [wasco-dev](https://github.com/wasco-dev) — see [`docs/wasco-dev.md`](docs/wasco-dev.md).
 - It's been published via `bb functions publish` and actually dragged onto a live
   action canvas in a real Betty Blocks app, and confirmed to work — not just
   "builds and passes `cargo test` locally."
