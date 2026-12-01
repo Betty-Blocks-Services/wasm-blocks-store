@@ -10,7 +10,9 @@ which has no current-generation step yet.
 
 **Status:** published with `bb functions publish` and run on a canvas of a test app (2026-11-30):
 the step merged the PDFs of a collection and the result was stored, and the `FilePDFIcon` icon
-shows. Also built for `wasm32-wasip2`, unit-tested and component-tested (`cargo test -p
+shows. Re-published and run on a canvas again on 2026-12-01, after the code review fixes
+(layers, catalog version, redirects, the record in download errors, upper-case schemes, a name of
+only `.pdf`). Also built for `wasm32-wasip2`, unit-tested and component-tested (`cargo test -p
 pdf-merge`: the built component runs with mocked downloads and a mocked upload), and PDFs made by
 macOS (Quartz) were merged through the component and the result opened in macOS PDFKit with every
 page in order.
@@ -82,9 +84,6 @@ The classic step's options, as found on a classic action, and where they went:
 
 - PDFs from other generators than macOS and `lopdf` (the classic PDF generator, scanners, Word),
   PDFs with forms or layers, and large files.
-- The fixes after the code review (layers, catalog version, redirects, the record in download
-  errors, upper-case schemes, a name of only `.pdf`) are tested locally only; the canvas run was
-  before them.
 
 ## Building and testing
 
