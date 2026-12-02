@@ -81,19 +81,6 @@ entirely through labels, info text, and error messages. Design for that:
 
 ## Checklist before opening a PR
 
-- [ ] **It's original.** Not a verbatim or near-verbatim port of an existing native
-      or Block Store step, and not something that already exists as a generic, reusable
-      component. Check
-      [bettyblocks/block-store-wasm-components](https://github.com/bettyblocks/block-store-wasm-components),
-      [bettyblocks/native-wasm-components](https://github.com/bettyblocks/native-wasm-components),
-      and [wasco-dev](https://github.com/wasco-dev) before you start building, not after — this
-      repo's own `functions/` folder started empty specifically because two locally-built
-      "candidates" turned out to already exist in the first of these. If you built something as
-      a learning exercise by copying an existing example, that's genuinely useful practice — it
-      just doesn't belong in this repo. Open an issue instead if you think the *official*
-      example needs a fix (e.g. a stale host-interface import) — that goes upstream to
-      `bettyblocks/block-store-wasm-components`, not here. If something already exists on
-      wasco-dev, see [`docs/wasco-dev.md`](docs/wasco-dev.md) for how to reuse it directly.
 - [ ] **`function.json` is complete**: accurate `description`, `label`, `category`,
       `icon`, and every option documented with a real `info` string. Keep every text
       field — `description` (confirmed), and `label`/option `info` text (not yet
@@ -155,7 +142,9 @@ as a forward-looking convention rather than a real, CLI-consumed feature today.
 [wasco-dev](https://github.com/wasco-dev) is a separate, public org (started by Chris Obdam,
 not this team) building generic WebAssembly components meant to be usable by any service that
 runs WASM, not just Betty Blocks — see [`docs/wasco-dev.md`](docs/wasco-dev.md) for the full
-picture. Before building something new here, ask whether it actually belongs there instead:
+picture. If a generic component already exists there, see [`docs/wasco-dev.md`](docs/wasco-dev.md)
+for how to reuse it directly. Before building something new here, ask whether it actually belongs
+there instead:
 
 - If it has **nothing Betty-Blocks-specific about it** — no `betty-blocks-types:*` host
   imports, no dependency on `function.json`-only option types (Model, Property, Map,
@@ -179,6 +168,10 @@ why it matters, status). Verify it yourself before writing it as fact; if you're
 something secondhand (a teammate's claim, a meeting note) rather than something you tested
 directly, say so explicitly in the entry rather than stating it as confirmed — see the
 retracted/corrected entries already in those logs for why that distinction matters.
+
+If you think an official example in
+[`bettyblocks/block-store-wasm-components`](https://github.com/bettyblocks/block-store-wasm-components)
+needs a fix (for example a stale host-interface import), open an issue there, not here.
 
 ## Review
 

@@ -131,12 +131,10 @@ the removed name to find leftover references.
 
 **Lane checklists** (from the template; also apply `CONTRIBUTING.md`'s step checklist, unit tests
 and format/lint being covered by CI and the baseline):
-- **Step:** not a port of an existing native or Block Store step and not already a generic
-  reusable component (`block-store-wasm-components`, `native-wasm-components`, `wasco-dev`
-  checked, and the PR says so); `function.json` complete; published with `bb functions publish`
-  and dragged onto a real canvas, with the kind of app (no customer or app name) and the tested and
-  untested paths named;
-  versioned correctly.
+- **Step:** `function.json` complete; published with `bb functions publish` and dragged onto a
+  real canvas, with the kind of app (no customer or app name) and the tested and untested paths
+  named; versioned correctly. There is no originality rule: a port of an ActionsJS step, a classic
+  expression or any other existing step is fine, so do not raise it.
 - **Knowledge-only:** tested firsthand, or explicitly flagged as unverified or secondhand (the
   log has many entries later retracted: challenge any causal claim that says more than was
   tested, and prefer "likely, unverified" where it fits); entry format followed and the new
