@@ -56,14 +56,15 @@ The classic step's options, as found on a classic action, and where they went:
 - **What is kept:** each page with its content, fonts, images, annotations and links. Page
   attributes a page inherits from its page tree (resources, page size, crop box, rotation) are
   copied onto the page, so they survive. A page without any page size gets A4.
+- **Form fields** stay editable after the merge (tested on a canvas with an AcroForm made with
+  reportlab: a text field, a checkbox, a dropdown and radio buttons).
 - **Layers** (optional content): the layers of every file are listed in the merged PDF, and a
   layer that is off when a file opens (in its `OFF` list, or not in `ON` with `BaseState OFF`) is
   off in the merged PDF too, so a hidden watermark or note stays hidden. Other parts of a file's
   layer settings (`ON` lists, locked layers, alternative configurations, automatic states for
   printing) are not carried over.
 - **What is not kept:** the parts of a PDF that belong to the whole document: bookmarks
-  (outlines), form field definitions (the fields' appearance on the page stays, but they are no
-  longer fillable), named destinations, accessibility tags (the merged PDF is not a tagged PDF,
+  (outlines), named destinations, accessibility tags (the merged PDF is not a tagged PDF,
   even when every file was), document metadata (title, author, language) and attachments.
 - **Version:** the highest PDF version of the merged files, from each file's header or, when it is
   higher, its catalog's `/Version`. At least 1.5: `lopdf` writes a cross-reference stream.
@@ -76,14 +77,23 @@ The classic step's options, as found on a classic action, and where they went:
 - **Limits:** 64 MiB of downloads per run (all files together) and 1000 files: the step's own
   guards, not measured platform limits. The merged PDF can be at most the maximum file size of
   "Property to save file into" (a setting on the property in the data model); a larger one fails
-  with both sizes in the message.
+  with both sizes in the message. The default maximum is 25 MB: raise it on the property in the
+  data model for larger merges. It can also be raised on application level in the Synapse
+  Control Panel, up to 1024 MB.
+- **Tested sizes** (on a canvas, 2026-12-02): 3 PDFs (2 image PDFs of 20 MB and one of 3.4 MB
+  with 5,000 pages) gave 5,027 pages, 42.4 MB, in 3 seconds; those 3 plus 4 more (a plain PDF, a
+  form, an 11 MB image PDF) gave 5,041 pages, 53.8 MB, in 5 seconds. The 42.4 MB merge failed
+  until the target property's maximum file size was raised from 25 MB to 50 MB (55 MB for the
+  second). Tested up to 53.8 MB / 5,041 pages.
 - **Memory:** the current download, the merged objects so far (stream contents stay compressed),
   then the written PDF and its base64 copy for the upload. Not measured.
 
 ## Not tested yet
 
-- PDFs from other generators than macOS and `lopdf` (the classic PDF generator, scanners, Word),
-  PDFs with forms or layers, and large files.
+- PDFs from other generators than macOS and `lopdf`: the classic PDF generator, scanners and Word
+  (a tagged, bookmarked Word-style file was not run).
+- PDFs with layers.
+- PDFs with only an owner password.
 
 ## Building and testing
 
