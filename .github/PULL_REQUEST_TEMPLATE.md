@@ -21,6 +21,7 @@
 - [ ] `just format-check`, `just quality-check` and `just step-lint` pass
 - [ ] Versioned correctly (new step at `1.0/`; breaking change to an existing step gets a new
       version directory, not an in-place edit)
+- [ ] `main` merged into the branch, so it merges cleanly (again if `main` moves before the merge)
 
 **Knowledge-only (docs / log entry, no step):**
 

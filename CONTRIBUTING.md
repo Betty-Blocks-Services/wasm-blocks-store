@@ -58,7 +58,11 @@ entirely through labels, info text, and error messages. Design for that:
   was expected, what was actually found, and — wherever there's a sensible fix — say
   what to check or change (e.g. `"...found \"Y\" — check that \"Expected Issuer\"
   matches the value your identity provider actually issues"`, not just `"...found
-  \"Y\""`).
+  \"Y\""`). **Only give a specific hint when it is right for every input that can reach it.**
+  A hint that guesses (which alphabet, what kind of file, "this looks like a JWT") sends the
+  builder to change a correct setting when the guess is wrong, and every guess is more code to
+  get right. When you cannot be sure, fall back to the generic "check X and Y". A hint or
+  heuristic added after the canvas run needs another canvas run, or is listed as untested.
 - **Flat output shapes over nested ones.** A canvas builder binds `step.output` by
   clicking through a picker, not by reading a schema — every extra layer of nested
   structure is one more thing to understand. Prefer several flat outputs, or one
@@ -115,6 +119,11 @@ entirely through labels, info text, and error messages. Design for that:
       existing step's interface gets a new version directory (e.g. `2.0/`) rather
       than mutating `1.0/` in place, so apps already using it aren't broken under
       them.
+- [ ] **Up to date with `main`**: merge `main` into your branch so the PR merges cleanly, before
+      you ask for review and again whenever `main` moves before it is merged. You resolve the
+      conflicts, not the reviewer. The top of `docs/developer-learnings-log.md` and the root
+      `Cargo.toml` conflict whenever two step PRs are open together: keep both sides, and let a
+      build regenerate `Cargo.lock`.
 
 ## PR description
 
@@ -128,6 +137,9 @@ Include, at minimum:
   not strictly about this step.
 - If building it taught you anything worth logging, add it to `docs/developer-learnings-log.md` (see [`docs/README.md`](docs/README.md)) as part of the
   same PR rather than as a separate follow-up.
+- Keep a PR to about 1,500 changed lines (not counting lockfiles). Past that, split it (for
+  example one step per PR): a big PR takes more review rounds, and its own fixes add more to
+  review.
 
 ## Grouping related steps into a block
 
@@ -183,11 +195,24 @@ right.
 The `review-pr` skill does that review, and it is the only way PRs are reviewed here. In a Claude
 Code session **opened on this repo** (a local clone, or a cloud session on the repo), say
 "handle the PR" (or "review PR 12", or "review the open PRs"): the repo's `CLAUDE.md` sends any such request to the skill. It reads this file and the PR
-template in full, checks out the branch, runs the same checks as CI, runs the `code-review` skill
-for correctness bugs when the PR changes code, reviews the change against the checklists above
-(with scoped reviewers only for a step with real logic), and posts its findings as a GitHub review
-that another agent can act on. See [`.claude/skills/review-pr/SKILL.md`](.claude/skills/review-pr/SKILL.md).
-It never posts, pushes or merges without being told to. How a step behaves on a real canvas is
-the author's evidence (the live-test item above): the review checks that the PR says what kind of app
-it was tested on (and names no customer or app) and the paths that were tested, and lists the ones
-that were not.
+template in full, checks out the branch, relies on CI for the standard checks when it is green,
+runs the `code-review` skill for correctness bugs when the PR changes code, probes the step's own
+logic once, reviews the change against the checklists above (scoped reviewers only when asked, or
+for a risky step), and posts its findings as a GitHub review that another agent can act on. See
+[`.claude/skills/review-pr/SKILL.md`](.claude/skills/review-pr/SKILL.md). It never posts, pushes or
+merges without being told to. How a step behaves on a real canvas is the author's evidence (the
+live-test item above): the review checks that the PR says what kind of app it was tested on (and
+names no customer or app) and the paths that were tested, and lists the ones that were not.
+
+What a review means for you as the author:
+
+- **Only blocking tasks (`T1`, `T2`, ...) hold up the merge.** A task is blocking when it is
+  confirmed and is a wrong result for realistic input, a security hole, a README or PR statement
+  that would make a builder configure the step wrongly, or an error hint that sends a builder to
+  change a correct setting. Reply `T1: done (<sha>)` for those.
+- **Suggestions (`S1`, ...) are optional.** No reply needed, and they are not checked again. Do
+  the ones you agree with in the same PR if they are cheap.
+- A merge conflict with `main` is yours to resolve, not a review task. If your head differs from
+  the reviewed one only by a merge of `main`, no new review round is needed.
+- A re-review looks only at the blocking tasks and at what your fix itself changed. It does not
+  go looking for new suggestions in code it already reviewed.
