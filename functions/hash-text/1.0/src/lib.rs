@@ -89,9 +89,10 @@ fn parse_output_encoding(value: &str) -> Result<OutputEncoding, String> {
     }
 }
 
-/// The classic expressions converted their input to a string implicitly, so this does too:
-/// a number or boolean is hashed as its text. Text arrives as JSON (a Value option), so a number
-/// keeps the exact digits the platform sent. An empty value (null), a record or a list is refused:
+/// A number or boolean is hashed as its text. This is this step's own choice: the classic
+/// expression reference only shows text, so it is not known whether the classic expressions gave
+/// the same hash for other input. Text arrives as JSON (a Value option), so a number keeps the
+/// exact digits the platform sent. An empty value (null), a record or a list is refused:
 /// it has no single text form, and hashing e.g. "null" would hide a missing variable.
 fn text_from_json(text: &str) -> Result<String, String> {
     let value: serde_json::Value = serde_json::from_str(text).map_err(|error| {

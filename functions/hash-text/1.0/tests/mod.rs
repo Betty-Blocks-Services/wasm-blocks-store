@@ -67,3 +67,36 @@ fn hmac_without_a_key_fails_with_a_readable_error() {
     let error = hash_text("hmac-sha256", "\"message\"", None, "hex").unwrap_err();
     assert!(error.contains("\"Secret key\" is empty"), "{error}");
 }
+
+#[test]
+fn json_escapes_in_text_are_decoded_through_a_real_component_instance() {
+    // The platform may send non-ASCII text JSON-escaped; it must hash as the characters, not as
+    // the escape sequence.
+    for (escaped, raw) in [
+        ("\"caf\\u00e9\"", "\"café\""),
+        ("\"\\ud83d\\ude00\"", "\"😀\""),
+    ] {
+        assert_eq!(
+            hash_text("sha256", escaped, None, "hex").unwrap(),
+            hash_text("sha256", raw, None, "hex").unwrap(),
+            "{escaped}"
+        );
+    }
+    // `printf 'café' | shasum -a 256`
+    assert_eq!(
+        hash_text("sha256", "\"caf\\u00e9\"", None, "hex").unwrap(),
+        "850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e"
+    );
+}
+
+#[test]
+fn json_numbers_are_hashed_as_their_digits_through_a_real_component_instance() {
+    assert_eq!(
+        hash_text("sha256", " 42 ", None, "hex").unwrap(),
+        hash_text("sha256", "\"42\"", None, "hex").unwrap()
+    );
+    assert_eq!(
+        hash_text("sha256", "1e3", None, "hex").unwrap(),
+        hash_text("sha256", "\"1e3\"", None, "hex").unwrap()
+    );
+}
