@@ -92,7 +92,7 @@ It publishes every function in the project in one pass.
 
 Every step lives in `functions/<step-name>/<version>/` with its own `function.json` and, for
 most, a `README.md`: what the step does, its options, how it was tested (the **Status** line at
-the top), and how it differs from the ActionsJS step or classic expression it replaces. `ls
+the top), and, where it replaces an ActionsJS step or a classic expression, how it differs. `ls
 functions/` is the list; there is no separate list here to keep in sync.
 
 The two OpenID Connect SSO steps (`exchange-code-for-tokens`, `inspect-id-token`) have no README of
