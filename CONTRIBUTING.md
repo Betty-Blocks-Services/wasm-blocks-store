@@ -207,9 +207,11 @@ names no customer or app) and the paths that were tested, and lists the ones tha
 What a review means for you as the author:
 
 - **Only blocking tasks (`T1`, `T2`, ...) hold up the merge.** A task is blocking when it is
-  confirmed and is a wrong result for realistic input, a security hole, a README or PR statement
-  that would make a builder configure the step wrongly, or an error hint that sends a builder to
-  change a correct setting. Reply `T1: done (<sha>)` for those.
+  confirmed and is a wrong result (or silently skipped data) for realistic input, a security hole
+  such as data mixing between files or records, a README or PR statement that would make a builder
+  configure the step wrongly, or an error hint that names a setting that cannot be the cause. A
+  crash or slow path that only a deliberately crafted file triggers, and a guessing hint that
+  points at a plausible cause, are suggestions. Reply `T1: done (<sha>)` for blocking tasks.
 - **Suggestions (`S1`, ...) are optional.** No reply needed, and they are not checked again. Do
   the ones you agree with in the same PR if they are cheap.
 - A merge conflict with `main` is yours to resolve, not a review task. If your head differs from

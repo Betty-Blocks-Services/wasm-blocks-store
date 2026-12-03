@@ -36,15 +36,28 @@ This contract decides every verdict. Hold to it.
 - **Blocking** (a `T` task) means **confirmed** (you ran a probe, or the code plainly shows it) and
   one of:
   - a wrong result, or data lost or silently skipped, for input a builder realistically gives;
-  - a security hole under the threat model (section 2);
+  - a security hole under the threat model (section 2): data leaking or mixing between files,
+    records or users, or injection. **A panic, trap, memory blow-up or slow path that only a
+    deliberately crafted file triggers is not blocking** (put all of them in one `S`), unless a
+    legitimate file hits it too (a real PDF whose size explodes) or it fails silently with a wrong
+    result. A panic or trap caused by the builder's own options is a task: a misconfiguration must
+    give a message;
   - a README or PR statement that contradicts the code in a way that makes a builder configure the
     step wrongly;
-  - an error hint that sends a builder to change a correct setting, for ordinary input (the fix is
-    usually to drop the guess and use the generic hint).
+  - an error hint that names a setting or option that cannot be the cause for the input that
+    reaches it (the Delimiter on an Excel file). Other guessing hints, wrong for some inputs but
+    pointing at a plausible cause (an expiry hint on an HTTP 500), go in one `S` that lists them
+    all with the generic wording to use instead. `CONTRIBUTING.md`'s "right for every input" is the
+    author's bar when writing a hint; it is not the bar for blocking a merge.
 - **Optional** (an `S` suggestion) is everything else: wording, docs, comments, test gaps and
   mutation survivors, hardening beyond what the original step did, naming, duplication, limits that
   are rare to hit. List them, once, each with `file:line`. They never change the verdict, need no
-  reply from the author, and are not checked again in later rounds.
+  reply from the author, and are not checked again in later rounds. At most about eight, one or two
+  lines each; test gaps and mutation survivors share one line; drop what a senior engineer would
+  not raise.
+- **One id, one kind.** A `T` task is confirmed and blocking, nothing else: no "suspected", no
+  "suggestion within T4". And the reverse: silently skipped data for input a builder realistically
+  gives is a `T`, never an `S`, even when the fix is small.
 - **Notes, not tasks:** test counts or claims in the PR body that went stale after fixes (mention
   them in one line). An error message that echoes one character of the input and so shows an
   invisible or ugly one (a non-breaking space, a quote) goes in one "considered, not reported" line,
@@ -98,7 +111,11 @@ This contract decides every verdict. Hold to it.
    delegate this reading. Over about 1,500 lines, say in the review that the author should split
    the PR next time; review it anyway.
 4. **Merge state.** `git merge-tree --write-tree origin/<base> <head>` (or `mergeStateStatus`). A
-   conflict is a note under the verdict, not a task (see above).
+   conflict is a note under the verdict, not a task (see above). **A conflicting PR gets no CI run
+   on its head**, so a review of it would repeat the whole baseline locally and then be re-checked
+   at the head the author pushes after merging `main`. Tell the user and offer to wait: "author:
+   merge `main` first, then I review the new head". Review the conflicting head only if the user
+   says to (then run the baseline yourself, as in section 2).
 5. **Pick the lane(s)** from `.github/PULL_REQUEST_TEMPLATE.md`: **step**, **knowledge-only**
    (docs or log entry), **repo process** (workflow, templates, tooling, skills). The template and
    `CONTRIBUTING.md` are the source of the checklists: read them each run.
@@ -153,8 +170,9 @@ format, lint and unit tests covered by CI):
   versioned correctly. There is no originality rule: a port of an ActionsJS step, a classic
   expression or any other existing step is fine, so do not raise it. A hardening the original did
   not have (limits, sanitising, escaping) is optional unless the input is realistically hostile.
-  Error messages: a hint that guesses (which alphabet, what kind of file, "looks like a JWT") must
-  hold for every input that reaches it, or the message must say the generic "check X and Y".
+  Error messages: read each hint that guesses (which alphabet, what kind of file, "looks like a
+  JWT"). It blocks only when it names a setting that cannot be the cause (see "What blocks");
+  every other guess goes in the one `S` for hints, with the generic "check X and Y" as the fix.
 - **Knowledge-only:** tested firsthand, or explicitly flagged as unverified or secondhand (the log
   has many entries later retracted: challenge any causal claim that says more than was tested);
   entry format followed and the new entry at the top (older entries dated 10-07/10-08 are already
@@ -173,7 +191,10 @@ format, lint and unit tests covered by CI):
 
 The other lenses (`pr-review-toolkit:silent-failure-hunter`, `pr-test-analyzer`,
 `comment-analyzer`, a fidelity check against an original, a conventions check against sibling
-steps) run only when the user asks, or for a large port that claims parity with an original. Pass
+steps) run only when the user asks, or for a large port that claims parity with an original (the
+fidelity check only). Mutation testing of the suite is not part of a review at all. A review that
+ran these lenses unasked is outside this skill: each one costs about 120k tokens and mostly feeds
+the optional list. Pass
 `model: sonnet` for the toolkit agents. Each reviewer's brief says: the branch, full SHA and the
 diff (`git diff origin/<base>...HEAD`); read-only, no edits, commits or comments; ONE sibling step to
 compare and only the learnings-log entries you cite; report only issues in lines this PR adds or
@@ -232,7 +253,8 @@ command, with `--match-head-commit`), and report. A PR that is not ready is only
   separate fix per id, so `T1: done` means one thing. A task whose fix is one line (a doubled
   period) may use a short form: one `file:line` and the `accept` check, no permalink. Mark tasks
   only a human can do ("not something an agent can do").
-- **Suggestions (optional)**: `S1..`, one or two lines each with `file:line`, no permalink needed.
+- **Suggestions (optional)**: `S1..`, at most about eight, one or two lines each with `file:line`,
+  no permalink needed. Crafted-file limits are one `S`, guessing hints one `S`, test gaps one line.
   Say once: "Suggestions are optional: no reply needed, and they are not checked again."
 - **Untested** (the author's canvas evidence, as in section 3) and, in one line, what you
   verified fine so nobody repeats it.
