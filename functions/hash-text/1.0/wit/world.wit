@@ -1,0 +1,24 @@
+package betty-blocks:hash-text@1.0.0;
+
+interface hash-text {
+    // A named alias rather than a bare `string`, as native Stringify's `value`: `text` is a Value
+    // option in function.json, so it arrives as JSON with its type intact (a number stays a
+    // number). The step converts a number or boolean to text, as the classic expressions did.
+    type json-string = string;
+
+    // Parameter names match the option names in function.json one-to-one (bb functions validate
+    // does not check this). `secret-key` is an option so that a variable that is empty at run
+    // time arrives as empty input instead of failing before the step runs. `algorithm` and
+    // `output-encoding` are Select options in function.json, received as a plain `string`
+    // holding the chosen option's `value`.
+    hash-text: func(
+        algorithm: string,
+        text: json-string,
+        secret-key: option<string>,
+        output-encoding: string,
+    ) -> result<string, string>;
+}
+
+world main {
+    export hash-text;
+}

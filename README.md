@@ -124,4 +124,10 @@ A generic encoding step, tested on a canvas:
 - `functions/base64-text/1.0/` (Base64) — encodes text as base64 or decodes it, standard or
   URL-safe. Replaces the classic `base64_encode` and `base64_decode` expressions.
 
+A generic hashing step, tested on a canvas:
+
+- `functions/hash-text/1.0/` (Hash Text) — SHA-256/384/512, SHA-1, MD5 or HMAC-SHA256/384/512 of
+  a text, as hex or base64. Replaces the classic hash expressions (`sha256`, `hmac_sha256`, ...),
+  with the same output for text.
+
 See `docs/developer-learnings-log.md` for the full history.
