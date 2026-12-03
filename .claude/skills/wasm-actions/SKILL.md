@@ -37,7 +37,9 @@ own product team's real convention in `block-store-wasm-components`/`native-wasm
 - To review a PR, or to take one from open to merge, use the
   [`review-pr` skill](../review-pr/SKILL.md) and nothing else (the `code-review` skill is a step
   inside it); `CLAUDE.md` says the same. Before opening a step PR yourself, run
-  `just step-lint`.
+  `just step-lint` and merge `main` into your branch (conflicts are yours to resolve; keep both
+  sides of the learnings log and the root `Cargo.toml`). Give an error hint only
+  when it is right for every input that reaches it; otherwise use the generic "check X and Y".
 
 Full detail: [CONTRIBUTING.md](../../CONTRIBUTING.md)'s "Git workflow" section.
 
