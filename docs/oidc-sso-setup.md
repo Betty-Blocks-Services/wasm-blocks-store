@@ -4,6 +4,11 @@ These two steps are generic across any OIDC provider (Microsoft Entra, Google, O
 etc.) — nothing about them is provider-specific, so every value below comes from your own
 provider's app registration, not from these steps.
 
+Both steps were verified on a canvas end to end against a real Microsoft Entra tenant: a full login
+round trip, `claims` bound via a typed Schema Model to Create/Update a Webuser, and
+`Authenticate User` completing the login. They are grouped as one block in
+[`blocks/openid-connect-sso.json`](../blocks/openid-connect-sso.json).
+
 ## Configuration values you'll need
 
 All of these are genuinely independent, provider-supplied values — there's no way to derive
