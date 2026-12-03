@@ -81,8 +81,7 @@ This contract decides every verdict. Hold to it.
    propose an order up front (smaller or older first) and tell the user the second will need the
    base merged (or a rebase) and a quick re-check at its new head (section 6). The spots that
    conflict whenever two step PRs are open together are the new entry at the top of the learnings
-   log and the root `Cargo.toml` (and the root `README.md`, while it still lists the steps): tell the
-   user in chat, as a repo-process suggestion for the owner, never as a finding on a step PR.
+   log and the root `Cargo.toml`: tell the user in chat, as a repo-process suggestion for the owner, never as a finding on a step PR.
 2. `gh pr view <n> --json state,isDraft,body,files,additions,deletions,statusCheckRollup,reviewDecision,baseRefName,headRefOid,mergeStateStatus`
    and the latest review of ours: `gh pr view <n> --json reviews --jq '[.reviews[] |
    select(.body | startswith("<!-- agent-task-spec"))] | last | .body'`. Stop and tell the user if
@@ -123,8 +122,8 @@ This contract decides every verdict. Hold to it.
    `just step-lint`, `just build`, `just quality-check`, `just test`) only when CI is red, missing,
    or on an older head. Build locally anyway when you need the `.wasm` for a probe. **`bb functions
    validate` is not a substitute:** it never checks `function.json` against the WIT.
-5. **Shell pitfalls (zsh on macOS).** Write `${SHA}:path`, not `$SHA:path` (zsh reads `:path` as a
-   modifier). `set -- $p` does not split words in zsh: use an array or `${=p}`. Before switching
+5. **Shell pitfalls (zsh on macOS).** Write `${SHA}:tests/mod.rs`, not `$SHA:tests/mod.rs` (zsh reads
+   `:t`, `:s`, `:h` and the like after a variable as a modifier and mangles the path). `set -- $p` does not split words in zsh: use an array or `${=p}`. Before switching
    between step branches run `git clean -fdX functions`: ignored build leftovers (`target/`,
    `*.wasm`) from another branch can break the Cargo workspace.
 
