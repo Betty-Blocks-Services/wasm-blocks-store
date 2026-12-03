@@ -26,17 +26,21 @@ tests with the RFC 4648 test vectors, and tests through a real component instanc
   `base64_encode`. URL-safe base64 is written without padding, as JWTs and URL parameters use it.
 - **Decoding** accepts input with or without `=` padding, ignores line breaks and other
   whitespace (MIME-style base64 wraps at 76 characters), and ignores leftover bits in the last
-  character (`Zh==` decodes to `f`). If the input is base64 of the other alphabet, the error says
-  to switch Alphabet; for other text it says to check Text or Mode.
+  character (`Zh==` decodes to `f`). If the input decodes as text with the other alphabet, the
+  error says to switch Alphabet; for other text (such as `ORDER-12345`) it says to check Text or
+  Mode. Positions in the error count every character of Text, line breaks included.
 - **Decoding only works for text.** Steps pass text values to each other, so the decoded bytes
-  must be valid UTF-8. Base64 of a binary file (a PDF, an image, a gzip file) fails with an error
-  that says so: keep such data as base64, or pass it to a step that takes base64 directly (for
-  example a step that stores it as a file).
+  must be valid UTF-8. Base64 of a binary file (a PDF, an image, a gzip file), or of text in
+  another encoding (Latin-1, Windows-1252), fails with an error that says so: keep such data as
+  base64, or pass it to a step that takes base64 directly (for example a step that stores it as a
+  file).
 - **Differences from the classic expressions**
-  ([reference](https://docs.bettyblocks.com/classic-docs/classic-expression-reference)): for
-  text, Encode gives the same output as `base64_encode` (`"test"` gives `dGVzdA==`) and Decode the
-  same as `base64_decode(value, "string")`. Files are not supported: classic `base64_encode` also
-  takes a file, and `base64_decode(value, "file", name)` returns a temporary file. This step
-  only takes and returns text.
-- **Errors** name the option to check: invalid base64, a decoded result that is not text, or an
-  unknown Mode or Alphabet value.
+  ([reference](https://docs.bettyblocks.com/classic-docs/classic-expression-reference)): Encode
+  gives the same output as `base64_encode` for text, and Decode the same as
+  `base64_decode(value, "string")` for padded base64 of UTF-8 text, as in the reference example
+  (`"test"` and `dGVzdA==`). Other input (no padding, line breaks, leftover bits, bytes that are
+  not UTF-8) was not compared with the classic expressions. Files are not supported: classic
+  `base64_encode` also takes a file, and `base64_decode(value, "file", name)` returns a temporary
+  file. This step only takes and returns text.
+- **Errors** name the option to check: invalid base64 or a decoded result that is not text (both
+  name Text), or an unknown Mode or Alphabet value.

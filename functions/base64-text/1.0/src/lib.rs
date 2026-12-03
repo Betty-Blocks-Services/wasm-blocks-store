@@ -7,9 +7,9 @@ mod bindings {
 
 use std::borrow::Cow;
 
-use base64::Engine;
 use base64::alphabet::{STANDARD, URL_SAFE};
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+use base64::{DecodeError, Engine};
 
 use crate::bindings::exports::betty_blocks::base64_text::base64_text::Guest;
 
@@ -69,31 +69,89 @@ fn parse_alphabet(value: &str) -> Result<Alphabet, String> {
     }
 }
 
-/// Whether `text` only has base64 characters: letters, digits, `=` and the two of `extra`.
-fn only_base64(text: &str, extra: [char; 2]) -> bool {
-    text.chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '=' || extra.contains(&c))
+fn engine(alphabet: Alphabet) -> &'static GeneralPurpose {
+    match alphabet {
+        Alphabet::Standard => &STANDARD_ENGINE,
+        Alphabet::UrlSafe => &URL_SAFE_ENGINE,
+    }
 }
 
-/// What to check when `text` does not decode. The alphabet hint is only given when the text is
-/// base64 of the other alphabet, so plain text with a `-` in it is not sent the wrong way.
+/// Whether `text` only has URL-safe base64 characters (letters, digits, `-`, `_` and `=`).
+fn only_url_safe_base64(text: &str) -> bool {
+    text.chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '='))
+}
+
+/// What to check when `text` does not decode. A JWT header always starts with `eyJ` (the base64
+/// of `{"`), so other text with two dots (a domain name, a version number) is not called a JWT.
+/// The alphabet hint is only given when the text decodes to text with the other alphabet, so
+/// plain text with a `-` in it (`ORDER-12345`) is not sent the wrong way.
 fn hint(text: &str, alphabet: Alphabet) -> &'static str {
     let parts = text.split('.').collect::<Vec<_>>();
     if parts.len() == 3
+        && parts[0].starts_with("eyJ")
         && parts[..2]
             .iter()
-            .all(|part| !part.is_empty() && only_base64(part, ['-', '_']))
+            .all(|part| !part.is_empty() && only_url_safe_base64(part))
     {
         return " It looks like a whole JWT (three parts separated by \".\"): decode only the middle part, the payload, with \"Alphabet\" url-safe.";
     }
-    match alphabet {
-        Alphabet::Standard if text.contains(['-', '_']) && only_base64(text, ['-', '_']) => {
-            " The text contains \"-\" or \"_\", which means URL-safe base64: set \"Alphabet\" to url-safe."
+    let other = match alphabet {
+        Alphabet::Standard => Alphabet::UrlSafe,
+        Alphabet::UrlSafe => Alphabet::Standard,
+    };
+    let decodes_as_other = engine(other)
+        .decode(text.as_bytes())
+        .is_ok_and(|bytes| String::from_utf8(bytes).is_ok());
+    match other {
+        Alphabet::UrlSafe if decodes_as_other => {
+            " It contains \"-\" or \"_\" and decodes as URL-safe base64: set \"Alphabet\" to url-safe."
         }
-        Alphabet::UrlSafe if text.contains(['+', '/']) && only_base64(text, ['+', '/']) => {
-            " The text contains \"+\" or \"/\", which means standard base64: set \"Alphabet\" to standard."
+        Alphabet::Standard if decodes_as_other => {
+            " It contains \"+\" or \"/\" and decodes as standard base64: set \"Alphabet\" to standard."
         }
         _ => " Check that \"Text\" holds base64 and not plain text, or set \"Mode\" to encode.",
+    }
+}
+
+/// The character at byte `offset` of `compact` (the text without whitespace), and its position
+/// (counting from 1) in the original `text`, so the builder can find it in what they passed in.
+fn locate(text: &str, offset: usize) -> Option<(usize, char)> {
+    let mut compact_offset = 0;
+    for (position, c) in text.chars().enumerate() {
+        if c.is_ascii_whitespace() {
+            continue;
+        }
+        if offset < compact_offset + c.len_utf8() {
+            return Some((position + 1, c));
+        }
+        compact_offset += c.len_utf8();
+    }
+    None
+}
+
+/// A readable reason for a decode error, with positions counted in the original `text`.
+fn describe(error: DecodeError, text: &str) -> String {
+    match error {
+        DecodeError::InvalidByte(offset, _) | DecodeError::InvalidLastSymbol(offset, _) => {
+            match locate(text, offset) {
+                Some((position, c)) if c.is_control() => format!(
+                    "character {position} (U+{:04X}) is not a base64 character",
+                    u32::from(c)
+                ),
+                Some((position, '=')) => {
+                    format!("character {position} is a \"=\", which may only be at the end")
+                }
+                Some((position, c)) => {
+                    format!("character {position} (\"{c}\") is not a base64 character")
+                }
+                None => String::from("it has a character that is not a base64 character"),
+            }
+        }
+        DecodeError::InvalidLength(_) => {
+            String::from("it has the wrong length (a character too many or too few)")
+        }
+        DecodeError::InvalidPadding => String::from("the \"=\" padding at the end is wrong"),
     }
 }
 
@@ -105,19 +163,18 @@ fn decode(text: &str, alphabet: Alphabet) -> Result<String, String> {
     } else {
         Cow::Borrowed(text)
     };
-    let engine = match alphabet {
-        Alphabet::Standard => &STANDARD_ENGINE,
-        Alphabet::UrlSafe => &URL_SAFE_ENGINE,
-    };
-    let bytes = engine.decode(compact.as_bytes()).map_err(|error| {
-        format!(
-            "\"Text\" is not valid base64: {error}.{}",
-            hint(&compact, alphabet)
-        )
-    })?;
+    let bytes = engine(alphabet)
+        .decode(compact.as_bytes())
+        .map_err(|error| {
+            format!(
+                "\"Text\" is not valid base64: {}.{}",
+                describe(error, text),
+                hint(&compact, alphabet)
+            )
+        })?;
     String::from_utf8(bytes).map_err(|_| {
         String::from(
-            "the decoded data is not UTF-8 text, so it cannot be returned as text — it is probably a binary file such as a PDF or an image. Keep it as base64, e.g. to store it with a file step",
+            "\"Text\" is valid base64, but the decoded data is not UTF-8 text, so it cannot be returned as text. It is either a binary file (such as a PDF or an image), or text in another encoding (such as Latin-1 or Windows-1252). Keep a file as base64, e.g. to store it with a file step",
         )
     })
 }
@@ -225,6 +282,69 @@ mod tests {
         let error = base64_text("decode", "order-123 shipped!", "standard").unwrap_err();
         assert!(error.contains("set \"Mode\" to encode"), "{error}");
         assert!(!error.contains("url-safe"), "{error}");
+    }
+
+    #[test]
+    fn text_that_does_not_decode_with_the_other_alphabet_gets_the_generic_hint() {
+        for text in ["ORDER-12345", "my-value", "my_value!"] {
+            let error = base64_text("decode", text, "standard").unwrap_err();
+            assert!(error.contains("set \"Mode\" to encode"), "{error}");
+            assert!(!error.contains("url-safe"), "{error}");
+        }
+    }
+
+    #[test]
+    fn only_text_that_starts_like_a_jwt_header_is_called_a_jwt() {
+        for text in ["www.example.com", "1.2.3"] {
+            let error = base64_text("decode", text, "url-safe").unwrap_err();
+            assert!(!error.contains("JWT"), "{error}");
+            assert!(error.contains("set \"Mode\" to encode"), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_invalid_character_is_located_in_the_text_as_passed_in() {
+        let error = base64_text("decode", "SGVsbG8!", "standard").unwrap_err();
+        assert!(error.contains("character 8 (\"!\")"), "{error}");
+        assert!(!error.contains(".."), "{error}");
+
+        // The line break counts: the `!` is the ninth character of what the builder passed in.
+        let error = base64_text("decode", "SGVs\nbG8!", "standard").unwrap_err();
+        assert!(error.contains("character 9 (\"!\")"), "{error}");
+
+        let error = base64_text("decode", "Zm9vé", "standard").unwrap_err();
+        assert!(error.contains("character 5 (\"é\")"), "{error}");
+    }
+
+    #[test]
+    fn a_wrong_length_is_named() {
+        let error = base64_text("decode", "Zm9vY", "standard").unwrap_err();
+        assert!(error.contains("wrong length"), "{error}");
+    }
+
+    #[test]
+    fn text_in_another_encoding_is_named() {
+        // `printf 'caf\xe9' | base64`: café in Latin-1.
+        let error = base64_text("decode", "Y2Fm6Q==", "standard").unwrap_err();
+        assert!(error.contains("not UTF-8 text"), "{error}");
+        assert!(error.contains("another encoding"), "{error}");
+    }
+
+    #[test]
+    fn option_values_are_normalised() {
+        assert_eq!(base64_text(" Decode ", "Zg==", "standard").unwrap(), "f");
+        assert_eq!(base64_text("ENCODE", "f", " Standard ").unwrap(), "Zg==");
+        for alphabet in ["URL_SAFE", "urlsafe", " url-safe "] {
+            assert_eq!(
+                base64_text("decode", "76-_Pw", alphabet).unwrap(),
+                "\u{fbff}?"
+            );
+        }
+    }
+
+    #[test]
+    fn whitespace_only_text_decodes_to_an_empty_result() {
+        assert_eq!(base64_text("decode", " \r\n\t", "standard").unwrap(), "");
     }
 
     #[test]
