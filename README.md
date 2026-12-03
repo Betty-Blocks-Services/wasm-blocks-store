@@ -88,46 +88,15 @@ bb functions publish
 `publish` prompts you to log in automatically if needed — no separate login step.
 It publishes every function in the project in one pass.
 
-## Status (2026-10-22)
+## Steps
 
-Two steps for a generic OpenID Connect SSO login flow, canvas-verified end to end against a real
-Microsoft Entra tenant (full login round-trip, `claims` bound via a typed Schema Model to
-Create/Update a Webuser, `Authenticate User` completing the login):
+Every step lives in `functions/<step-name>/<version>/` with its own `function.json` and, for
+most, a `README.md`: what the step does, its options, how it was tested (the **Status** line at
+the top), and how it differs from the ActionsJS step or classic expression it replaces. `ls
+functions/` is the list; there is no separate list here to keep in sync.
 
-- `functions/exchange-code-for-tokens/1.0/` — exchanges an authorization code for tokens.
-- `functions/inspect-id-token/1.0/` — decodes an ID token and checks its `iss`/`aud` claims. See
-  [`docs/oidc-sso-setup.md`](docs/oidc-sso-setup.md) for setup guidance.
-
-Both are grouped as one block in [`blocks/openid-connect-sso.json`](blocks/openid-connect-sso.json).
-
-Two Data API steps. The first is ported from the ActionsJS Data API Request step and was tested on
-canvases of a personal test app and of a customer's development app (the customer app is not named
-here):
-
-- `functions/data-api-request/1.0/` — builds a Data API query (model, filter with `{{variables}}`,
-  paging, sorting, the properties to retrieve) and returns the record, the records or the total
-  count. See its README for the options and the differences from the ActionsJS step.
-- `functions/data-api-query/1.0/` — runs a Data API query you write yourself, with no model selected,
-  so one step can read several models at once (`{{variables}}` as in the first step; the response
-  `data` is the Result). See its README for what a value may be inside and outside quotes.
-
-Two generic compression steps, tested on a canvas of a test app. Binary
-data never leaves the step: the compressed side is always base64, the other side is UTF-8 text or
-base64.
-
-- `functions/gzip/1.0/` (GZIP) — gzip-compresses data, e.g. for an API that wants a file "gzipped
-  and base64-encoded". Deterministic output.
-- `functions/gunzip/1.0/` (GUNZIP) — decompresses gzip data.
-
-A generic encoding step, tested on a canvas:
-
-- `functions/base64-text/1.0/` (Base64) — encodes text as base64 or decodes it, standard or
-  URL-safe. Replaces the classic `base64_encode` and `base64_decode` expressions.
-
-A generic hashing step, tested on a canvas:
-
-- `functions/hash-text/1.0/` (Hash Text) — SHA-256/384/512, SHA-1, MD5 or HMAC-SHA256/384/512 of
-  a text, as hex or base64. Replaces the classic hash expressions (`sha256`, `hmac_sha256`, ...),
-  with the same output for text.
+The two OpenID Connect SSO steps (`exchange-code-for-tokens`, `inspect-id-token`) have no README of
+their own: see [`docs/oidc-sso-setup.md`](docs/oidc-sso-setup.md), and
+[`blocks/openid-connect-sso.json`](blocks/openid-connect-sso.json) for how they are grouped.
 
 See `docs/developer-learnings-log.md` for the full history.
