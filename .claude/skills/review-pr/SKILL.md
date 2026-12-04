@@ -36,7 +36,7 @@ This contract decides every verdict. Hold to it.
 - **Blocking** (a `T` task) means **confirmed** (you ran a probe, or the code plainly shows it) and
   one of:
   - a wrong result, or data lost or silently skipped, for input a builder realistically gives;
-  - a security hole under the threat model (section 2): data leaking or mixing between files,
+  - a security hole under the threat model (section 2), such as data leaking or mixing between files,
     records or users, or injection. **A panic, trap, memory blow-up or slow path that only a
     deliberately crafted file triggers is not blocking** (put all of them in one `S`), unless a
     legitimate file hits it too (a real PDF whose size explodes) or it fails silently with a wrong
@@ -76,6 +76,12 @@ This contract decides every verdict. Hold to it.
    does not name the repo; do not rely on it). If the session is in a scratch folder or another
    project, stop and ask the user to open the session on this repo. If `gh` is not installed or not
    authenticated, stop and say so; do not review from a web page or the API by another route.
+   **Check this checkout is current:** `git fetch origin main`, then
+   `git diff --stat origin/main -- .claude/skills/review-pr CONTRIBUTING.md .github/PULL_REQUEST_TEMPLATE.md CLAUDE.md`.
+   Any output means the process files you are about to follow differ from `main` (an old clone
+   loads an old skill, and a clone older than this check never runs it: pull once by hand). Stop
+   and tell the user to pull (or open the session on a fresh clone), unless they say this is the
+   version to use, as when the PR under review is itself a process change they are testing.
 2. **Read in full, with the Read tool, the whole file each time:** `CONTRIBUTING.md` and
    `.github/PULL_REQUEST_TEMPLATE.md` (if a Read stops at its line limit, read the rest). Say in
    your first message that you have read both.
@@ -111,11 +117,11 @@ This contract decides every verdict. Hold to it.
    delegate this reading. Over about 1,500 lines, say in the review that the author should split
    the PR next time; review it anyway.
 4. **Merge state.** `git merge-tree --write-tree origin/<base> <head>` (or `mergeStateStatus`). A
-   conflict is a note under the verdict, not a task (see above). **A conflicting PR gets no CI run
-   on its head**, so a review of it would repeat the whole baseline locally and then be re-checked
-   at the head the author pushes after merging `main`. Tell the user and offer to wait: "author:
-   merge `main` first, then I review the new head". Review the conflicting head only if the user
-   says to (then run the baseline yourself, as in section 2).
+   conflict is a note under the verdict, not a task (see above). **A conflicting PR may have no
+   CI run on its head** (check `statusCheckRollup`), and the review will be re-checked at the head
+   the author pushes after merging `main` anyway. Tell the user and offer to wait: "author: merge
+   `main` first, then I review the new head". Review the conflicting head only if the user says to
+   (baseline as in section 2, step 4).
 5. **Pick the lane(s)** from `.github/PULL_REQUEST_TEMPLATE.md`: **step**, **knowledge-only**
    (docs or log entry), **repo process** (workflow, templates, tooling, skills). The template and
    `CONTRIBUTING.md` are the source of the checklists: read them each run.
