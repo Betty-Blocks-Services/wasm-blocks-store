@@ -79,9 +79,9 @@ This contract decides every verdict. Hold to it.
    **Check this checkout is current:** `git fetch origin main`, then
    `git diff --stat origin/main -- .claude/skills/review-pr CONTRIBUTING.md .github/PULL_REQUEST_TEMPLATE.md CLAUDE.md`.
    Any output means the process files you are about to follow differ from `main` (an old clone
-   loads an old skill). Stop and tell the user to pull (or open the session on a fresh clone),
-   unless they say this is the version to use, as when the PR under review is itself a process
-   change they are testing.
+   loads an old skill, and a clone older than this check never runs it: pull once by hand). Stop
+   and tell the user to pull (or open the session on a fresh clone), unless they say this is the
+   version to use, as when the PR under review is itself a process change they are testing.
 2. **Read in full, with the Read tool, the whole file each time:** `CONTRIBUTING.md` and
    `.github/PULL_REQUEST_TEMPLATE.md` (if a Read stops at its line limit, read the rest). Say in
    your first message that you have read both.
@@ -118,12 +118,10 @@ This contract decides every verdict. Hold to it.
    the PR next time; review it anyway.
 4. **Merge state.** `git merge-tree --write-tree origin/<base> <head>` (or `mergeStateStatus`). A
    conflict is a note under the verdict, not a task (see above). **A conflicting PR may have no
-   CI run on its head** (check `statusCheckRollup`; run the baseline yourself only if it is red,
-   missing or on an older head), and the review will be re-checked at the head the author pushes
-   after merging `main` anyway. Tell the user and offer to wait: "author:
-   merge `main` first, then I review the new head". Review the conflicting head only if the user
-   says to (then take the baseline from CI where it is green at that head, otherwise run it as in
-   section 2).
+   CI run on its head** (check `statusCheckRollup`), and the review will be re-checked at the head
+   the author pushes after merging `main` anyway. Tell the user and offer to wait: "author: merge
+   `main` first, then I review the new head". Review the conflicting head only if the user says to
+   (baseline as in section 2, step 4).
 5. **Pick the lane(s)** from `.github/PULL_REQUEST_TEMPLATE.md`: **step**, **knowledge-only**
    (docs or log entry), **repo process** (workflow, templates, tooling, skills). The template and
    `CONTRIBUTING.md` are the source of the checklists: read them each run.
