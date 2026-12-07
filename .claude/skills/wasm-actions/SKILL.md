@@ -13,7 +13,7 @@ description: >
 # Betty Blocks WASM Actions
 
 This repo is where Betty Blocks developers (not the product team — see the root
-[README.md](../../README.md)) share original custom WASM steps, and the knowledge that comes
+[README.md](../../README.md)) share custom WASM steps, and the knowledge that comes
 from building them. That knowledge only compounds if it's actually read before repeating work
 that's already been done, and actually written down the moment something new is confirmed. Both
 halves are this skill's job.
@@ -37,7 +37,9 @@ own product team's real convention in `block-store-wasm-components`/`native-wasm
 - To review a PR, or to take one from open to merge, use the
   [`review-pr` skill](../review-pr/SKILL.md) and nothing else (the `code-review` skill is a step
   inside it); `CLAUDE.md` says the same. Before opening a step PR yourself, run
-  `just step-lint`.
+  `just step-lint` and merge `main` into your branch (conflicts are yours to resolve; keep both
+  sides of the learnings log and the root `Cargo.toml`). Give an error hint only
+  when it is right for every input that reaches it; otherwise use the generic "check X and Y".
 
 Full detail: [CONTRIBUTING.md](../../CONTRIBUTING.md)'s "Git workflow" section.
 
@@ -84,8 +86,9 @@ Full detail: [CONTRIBUTING.md](../../CONTRIBUTING.md)'s "Git workflow" section.
    than Betty Blocks). Some of its components can be pulled and uploaded into a BB app as-is;
    `docs/wasco-dev.md` explains how and what to check first.
 
-**Check all three of these before starting to build anything new** — see "Before building a new
-step" below for why this specific check matters here.
+Items 3 to 5 are references, not gates: nothing has to be checked or ruled out before building a
+step. They are the best source of current patterns, and wasco-dev may have a generic component you
+can reuse as it is.
 
 ## While working: verify before you write something down as fact
 
@@ -120,30 +123,12 @@ it currently says) on a branch, following "Git workflow" above, and open a PR. T
 step is the entire point: a finding that stays on one person's machine doesn't compound for
 anyone else.
 
-## Before building a new step: check it doesn't already exist
-
-Before writing any code for a step someone wants to add here, search
-[block-store-wasm-components](https://github.com/bettyblocks/block-store-wasm-components),
-[native-wasm-components](https://github.com/bettyblocks/native-wasm-components), and
-[wasco-dev](https://github.com/wasco-dev) for a step that already does this. If one of the two
-Betty Blocks repos has it, building it here anyway is a learning exercise (genuinely worth doing
-for practice), not a contribution to this repo — say so up front, before any code gets written,
-not after. If wasco-dev has it instead, see `docs/wasco-dev.md` for how to reuse it directly
-rather than rebuilding it.
-
-This isn't a hypothetical: this repo's own `functions/` folder is still empty specifically
-because `generate-random-hex` and `generate-uuid` — both built locally as practice — turned out
-to be near-verbatim ports of existing `block-store-wasm-components` examples, not original
-steps, and neither cleared this bar. Checking the existing repos *first* catches this before
-time goes into building and testing something that was never going to be eligible, rather than
-after.
-
 ## Contributing an actual step (not just a log entry)
 
 A step only belongs in `functions/` once it clears the bar in [CONTRIBUTING.md](../../CONTRIBUTING.md)
-— genuinely original (not a port of something that already ships as a native or Block Store
-step), and confirmed working on a real, live action canvas, not just locally built and unit
-tested. Read that file before proposing a new step, and don't treat "it compiles and passes
+— confirmed working on a real, live action canvas, not just locally built and unit tested. There
+is no originality requirement: a port of an ActionsJS step, a classic expression or any other
+existing step is welcome. Read that file before proposing a new step, and don't treat "it compiles and passes
 `cargo test`" as "it's done." Passing `bb functions validate` doesn't mean `function.json`
 matches the component either; `just step-lint` checks that.
 

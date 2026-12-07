@@ -14,11 +14,6 @@
 
 **New or updated step:**
 
-- [ ] Not a port of an existing native or Block Store step, and not already a generic,
-      reusable component (checked
-      [block-store-wasm-components](https://github.com/bettyblocks/block-store-wasm-components),
-      [native-wasm-components](https://github.com/bettyblocks/native-wasm-components), and
-      [wasco-dev](https://github.com/wasco-dev))
 - [ ] `function.json` complete (`description`, `label`, `category`, `icon`, every option's `info`)
 - [ ] Unit tests pass (`just test`)
 - [ ] Actually published (`bb functions publish`) and dragged onto a real action canvas —
@@ -26,6 +21,7 @@
 - [ ] `just format-check`, `just quality-check` and `just step-lint` pass
 - [ ] Versioned correctly (new step at `1.0/`; breaking change to an existing step gets a new
       version directory, not an in-place edit)
+- [ ] `main` merged into the branch, so it merges cleanly (again if `main` moves before the merge)
 
 **Knowledge-only (docs / log entry, no step):**
 

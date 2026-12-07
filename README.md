@@ -8,19 +8,13 @@ other Betty Blocks developers, rather than living forever in someone's local san
 This is a sibling to, not a replacement for, Betty Blocks' own
 [`bettyblocks/block-store-wasm-components`](https://github.com/bettyblocks/block-store-wasm-components) —
 that repo is the product team's own shipped examples and is the best reference for
-current `function.json`/WIT/Rust patterns. This repo is for steps that don't exist
-there: original custom steps solving a real need, built and maintained by the
-community.
+current `function.json`/WIT/Rust patterns. This repo is for custom steps solving a
+real need, built and maintained by the community.
 
 ## What belongs here
 
 Only **completed, working** steps. Concretely, before something lands on `main`:
 
-- It's genuinely a new step — not a verbatim or near-verbatim copy of a component
-  that already ships as a native or Block Store step (those already exist; porting
-  one for learning purposes is great practice, but it isn't community contribution),
-  and not something that already exists as a generic, portable component on
-  [wasco-dev](https://github.com/wasco-dev) — see [`docs/wasco-dev.md`](docs/wasco-dev.md).
 - It's been published via `bb functions publish` and actually dragged onto a live
   action canvas in a real Betty Blocks app, and confirmed to work — not just
   "builds and passes `cargo test` locally."
@@ -94,34 +88,15 @@ bb functions publish
 `publish` prompts you to log in automatically if needed — no separate login step.
 It publishes every function in the project in one pass.
 
-## Status (2026-10-22)
+## Steps
 
-Two steps for a generic OpenID Connect SSO login flow, canvas-verified end to end against a real
-Microsoft Entra tenant (full login round-trip, `claims` bound via a typed Schema Model to
-Create/Update a Webuser, `Authenticate User` completing the login):
+Every step lives in `functions/<step-name>/<version>/` with its own `function.json` and, for
+most, a `README.md`: what the step does, its options, how it was tested (the **Status** line at
+the top), and, where it replaces an ActionsJS step or a classic expression, how it differs. `ls
+functions/` is the list; there is no separate list here to keep in sync.
 
-- `functions/exchange-code-for-tokens/1.0/` — exchanges an authorization code for tokens.
-- `functions/inspect-id-token/1.0/` — decodes an ID token and checks its `iss`/`aud` claims. See
-  [`docs/oidc-sso-setup.md`](docs/oidc-sso-setup.md) for setup guidance.
-
-Both are grouped as one block in [`blocks/openid-connect-sso.json`](blocks/openid-connect-sso.json).
-
-Two Data API steps. The first is ported from the ActionsJS Data API Request step and was tested on
-canvases of a personal test app and of a customer's development app (the customer app is not named
-here):
-
-- `functions/data-api-request/1.0/` — builds a Data API query (model, filter with `{{variables}}`,
-  paging, sorting, the properties to retrieve) and returns the record, the records or the total
-  count. See its README for the options and the differences from the ActionsJS step.
-- `functions/data-api-query/1.0/` — runs a Data API query you write yourself, with no model selected,
-  so one step can read several models at once (`{{variables}}` as in the first step; the response
-  `data` is the Result). See its README for what a value may be inside and outside quotes.
-
-One import step, ported from the ActionsJS Import CSV/XLS(X) step. A CSV import, with and without deduplication, has run on a canvas; relations and Excel files have not yet:
-
-- `functions/import-records/1.0/` — downloads a CSV or Excel file and imports its rows into a model
-  (a column mapping, number/decimal/checkbox/date formats, belongs-to relations by value, and
-  deduplication that updates existing records). See its README for the options and the differences
-  from the ActionsJS step.
+The two OpenID Connect SSO steps (`exchange-code-for-tokens`, `inspect-id-token`) have no README of
+their own: see [`docs/oidc-sso-setup.md`](docs/oidc-sso-setup.md), and
+[`blocks/openid-connect-sso.json`](blocks/openid-connect-sso.json) for how they are grouped.
 
 See `docs/developer-learnings-log.md` for the full history.
