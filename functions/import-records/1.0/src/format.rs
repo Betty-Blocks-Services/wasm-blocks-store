@@ -350,7 +350,16 @@ fn output(kind: DateKind, datetime: NaiveDateTime) -> Value {
 /// An Excel serial date number: days since 1899-12-30, or since 1904-01-01 in a workbook that
 /// uses the 1904 date system (an option in Excel, the default in old Excel for Mac).
 fn excel_serial(serial: f64, excel_1904: bool) -> Option<NaiveDateTime> {
+    if !is_excel_serial(serial) {
+        return None;
+    }
     ExcelDateTime::new(serial, ExcelDateTimeType::DateTime, excel_1904).as_datetime()
+}
+
+/// A serial Excel can show as a date: from 0 up to 9999-12-31. Calamine panics on a serial far
+/// outside this (e.g. -1e12) instead of returning `None`, so it is checked first.
+pub fn is_excel_serial(serial: f64) -> bool {
+    (0.0..2_958_466.0).contains(&serial)
 }
 
 fn convert_date(
@@ -533,10 +542,20 @@ pub fn convert_in(cell: &Cell, format: Option<&Format>, excel_1904: bool) -> Res
                 _ => None,
             };
             number.map(integer).ok_or_else(|| {
-                format!(
-                    "\"{}\" is not a whole number (write it without thousands separators, e.g. 1000)",
-                    cell_text(cell)
-                )
+                let text = cell_text(cell);
+                // The separator hint only for a value that is a number with separators.
+                let separated = text.chars().any(|c| c.is_ascii_digit())
+                    && text.chars().any(|c| matches!(c, '.' | ',' | ' '))
+                    && text
+                        .chars()
+                        .all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | ' ' | '+' | '-'));
+                if separated {
+                    format!(
+                        "\"{text}\" is not a whole number (write it without thousands separators, e.g. 1000)"
+                    )
+                } else {
+                    format!("\"{text}\" is not a whole number")
+                }
             })
         }
         Some(Format::Checkbox) => {
@@ -823,6 +842,11 @@ mod tests {
             convert_in(&Cell::Number(43860.5), Some(&format("Datetime, d")), true).unwrap(),
             json!("2024-01-31 12:00:00")
         );
+        // A serial outside Excel's dates is an error, not a panic in calamine.
+        for serial in [-1e12, -1.0, 3e6, f64::NAN] {
+            assert!(convert(&Cell::Number(serial), Some(&format("Date"))).is_err());
+        }
+        assert!(convert(&Cell::Integer(i64::MIN), Some(&format("Date"))).is_err());
     }
 
     #[test]
@@ -866,7 +890,10 @@ mod tests {
             convert_text("12.5", "number").unwrap_err(),
             "\"12.5\" is not a whole number (write it without thousands separators, e.g. 1000)"
         );
-        assert!(convert_text("abc", "number").is_err());
+        assert_eq!(
+            convert_text("twelve", "number").unwrap_err(),
+            "\"twelve\" is not a whole number"
+        );
         assert_eq!(convert_text("+7", "number").unwrap(), json!(7));
         assert_eq!(convert_text("12,00", "number").unwrap(), json!(12));
         // 1000 or 1, depending on the file: not guessed.

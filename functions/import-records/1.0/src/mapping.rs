@@ -1,8 +1,8 @@
 //! The Map options: Import mapping and Update mapping (column -> property), Default mapping
 //! (property -> value) and the column side of the Format mapping.
 //!
-//! `parse_map`, `json_kind`, `snake_to_camel` and `is_name` also exist in the export-records step
-//! (PR #21): once both steps are merged, keep the copies the same.
+//! `parse_map`, `json_kind`, `snake_to_camel` and `is_name` also exist in the export-records step,
+//! which is not on `main` yet: once both steps are, keep the copies the same.
 
 use std::fmt;
 
@@ -187,6 +187,16 @@ pub enum Target {
     },
 }
 
+impl Target {
+    /// The field of the import model the value is written to.
+    pub fn field(&self) -> &str {
+        match self {
+            Target::Property(property) => property,
+            Target::Relation { field, .. } => field,
+        }
+    }
+}
+
 /// One row of the Import mapping or Update mapping.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MappedColumn {
@@ -199,11 +209,15 @@ pub struct MappedColumn {
 }
 
 /// The rows of the Import mapping or Update mapping. `label` names the option in errors.
+///
+/// Two rows may not read the same column (`Email` and `Email*`), and two rows may not write the
+/// same field (`first_name` and `firstName`, or `company` and `company.name`): only one of them
+/// would be used, so the other would be dropped without a word.
 pub fn mapped_columns(
     entries: &[(String, Value)],
     label: &str,
 ) -> Result<Vec<MappedColumn>, String> {
-    entries
+    let rows: Vec<(&str, &str, MappedColumn)> = entries
         .iter()
         .filter(|(key, value)| !(key.trim().is_empty() && is_blank(value)))
         .map(|(key, value)| {
@@ -245,13 +259,39 @@ pub fn mapped_columns(
                 }
                 _ => return Err(invalid()),
             };
-            Ok(MappedColumn {
-                column: column.to_string(),
-                required: key.trim().ends_with('*'),
-                target,
-            })
+            Ok((
+                key.trim(),
+                text,
+                MappedColumn {
+                    column: column.to_string(),
+                    required: key.trim().ends_with('*'),
+                    target,
+                },
+            ))
         })
-        .collect()
+        .collect::<Result<_, String>>()?;
+
+    for (index, (key, text, column)) in rows.iter().enumerate() {
+        for (other_key, other_text, other) in &rows[..index] {
+            if other.column == column.column {
+                return Err(format!(
+                    "{} has two rows for the column \"{}\" (keys \"{other_key}\" and \"{key}\"): keep one row per column",
+                    capitalize(label),
+                    column.column
+                ));
+            }
+            if other.target.field() == column.target.field() {
+                return Err(format!(
+                    "{} maps the columns \"{}\" ({other_text}) and \"{}\" ({text}) to the same field \"{}\": map one column to it",
+                    capitalize(label),
+                    other.column,
+                    column.column,
+                    column.target.field()
+                ));
+            }
+        }
+    }
+    Ok(rows.into_iter().map(|(_, _, column)| column).collect())
 }
 
 /// The Default mapping: camelCase property name and the value to set on every record.
@@ -312,6 +352,32 @@ mod tests {
         assert!(parse_map("null", "M").unwrap().is_empty());
         assert!(parse_map("", "M").unwrap().is_empty());
         assert!(parse_map("[1]", "M").is_err());
+    }
+
+    #[test]
+    fn one_column_per_row_and_one_row_per_field() {
+        let error = columns(r#"{"Email": "company.name", "Email*": "email"}"#).unwrap_err();
+        assert_eq!(
+            error,
+            "The Import mapping has two rows for the column \"Email\" (keys \"Email\" and \"Email*\"): keep one row per column"
+        );
+        let error = columns(r#"{"First": "first_name", "Given": "firstName"}"#).unwrap_err();
+        assert_eq!(
+            error,
+            "The Import mapping maps the columns \"First\" (first_name) and \"Given\" (firstName) to the same field \"firstName\": map one column to it"
+        );
+        assert!(
+            columns(r#"{"Company id": "company", "Company": "company.name"}"#)
+                .unwrap_err()
+                .contains("to the same field \"company\"")
+        );
+        // Two relations to different models, and two properties, are fine.
+        assert_eq!(
+            columns(r#"{"A": "a", "B": "b", "C": "c.name", "D": "d.name"}"#)
+                .unwrap()
+                .len(),
+            4
+        );
     }
 
     #[test]

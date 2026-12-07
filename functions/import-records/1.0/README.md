@@ -6,10 +6,9 @@ the Data API: new records with `createMany<Model>`, existing records (with dedup
 (Betty-Blocks-Services/import-csv).
 
 **Status:** built for `wasm32-wasip2`, unit-tested and component-tested (`cargo test -p
-import-records`). **Run on a canvas** (2026-11-26): a CSV from a file property URL was downloaded
-and imported, creating records, and the Result text reached the action. With deduplication on, existing
-records were updated. See "Not tested yet" for
-what that run did not cover.
+import-records`). **Run on a canvas** (2026-11-26 to 2026-11-30): CSV imports with and without
+deduplication, up to 100,000 rows. Relations, Excel files and the Column check have not run on a
+canvas yet: see "Tested on a canvas, and not yet".
 
 ## Options
 
@@ -19,11 +18,11 @@ what that run did not cover.
 | Import file type | CSV or Excel (values `csv`, `excel`, WIT `enum file-type`). Excel reads the first sheet of an xlsx, xlsm, xls or ods file |
 | Delimiter | Detect, `;`, `,`, `\|` or tab (values `auto`, `semicolon`, `comma`, `pipe`, `tab`, WIT `enum delimiter`). Detect counts each one in the header row and picks the most common one; on a tie the first of `,` `;` tab `|`, and `,` when there is none. CSV only |
 | Import model | The model the records go into |
-| Import mapping | KEY = column name in the file, VALUE = database name (`first_name`) or `model.property` for a belongs-to relation (`company.name`). A KEY ending in `*` marks a required column |
+| Import mapping | KEY = column name in the file, VALUE = database name (`first_name`) or `model.property` for a belongs-to relation (`company.name`). A KEY ending in `*` marks a column that must be in the file when the Column check is Required columns; with the check Off it has no effect |
 | Format mapping for import columns | KEY = column name, VALUE = `checkbox`, `decimal` (or `price`), `number`, `text`, `Date, <format>`, `Time, <format>` or `Datetime, <format>`. `Date` alone means `Date, dd-MM-yyyy`. `Date\|dd-MM-yyyy` (the export step's notation) works too |
 | Default mapping | KEY = database name of a property or relation, VALUE = the value set on every record, both new and updated (as in the ActionsJS step): with Deduplicate records on, a default overwrites that property on every matched record |
 | Deduplicate records | Off by default. When on, rows whose Unique property value matches an existing record update that record |
-| Unique property | A Property option of the Import model (WIT `option<list<betty-property-path>>`: native Upsert's Unique By is a `list<...>`, but this option is not required and arrives as `null` when empty): the property that identifies a record. The Import mapping must map exactly one column to it; that column's values are matched. A property of a relation (a path like `company.name`) fails the step. Its kind sets how: integer and serial (and the id) as whole numbers, decimal and price as decimals, the other kinds (string, text, email address, URL, list) as text |
+| Unique property | A Property option of the Import model (WIT `option<list<betty-property-path>>`: native Upsert's Unique By is a `list<...>`, but this option is not required and arrives as `null` when empty): the property that identifies a record. The Import mapping must map exactly one column to it; that column's values are matched. If that column is not in the file, nothing is imported: the step fails with the Column check Off, and reports it in Column errors otherwise. A property of a relation (a path like `company.name`) fails the step. With `id` as the Unique property, the ids in the file can update any record of the model that the action may change, so only use it for files you trust. Its kind sets how: integer and serial (and the id) as whole numbers, decimal and price as decimals, the other kinds (string, text, email address, URL, list) as text |
 | Update mapping for existing records | Like the Import mapping, used instead of it for updated records. Empty: updated records get the Import mapping |
 | Column check | Off (default), Required columns (`*` keys), All mapped columns (the Import mapping, and the Update mapping when Deduplicate records is on) or Exact match (all mapped columns, each once, and no other columns in the file). Values `off`, `required`, `mapped`, `exact`, WIT `enum column-check`. See "Catching a column mismatch" |
 | Column errors | Empty when the file passes the Column check. Otherwise a message for the user, e.g. `The columns of the file are not as expected. Missing columns: Email. Columns that are not expected: Mail. Nothing was imported.` |
@@ -32,8 +31,9 @@ what that run did not cover.
 ## Behaviour
 
 - **Every value is converted before anything is written.** A value that does not fit its format
-  fails the step with the row number and column name, e.g. `Row 14, column "Age": "twelve" is not a
-  whole number (write it without thousands separators, e.g. 1000). Nothing was imported`. Relation and duplicate lookups also run before the first
+  fails the step with the row number and column name, e.g. `Row 14, column "Age": "1.250" is not a
+  whole number (write it without thousands separators, e.g. 1000). Nothing was imported` (the hint
+  about separators only follows a value made of digits and separators). Relation and duplicate lookups also run before the first
   write.
 - **The writes are not one transaction.** Records are sent in chunks of 10,000 per request, creates
   first, then updates. When a chunk fails, the error names its rows and how many records were already
@@ -43,7 +43,7 @@ what that run did not cover.
     An Excel date without a format becomes `yyyy-MM-dd`, or `yyyy-MM-dd HH:mm:ss` when it has a time.
   - `text`: the value as text (an Excel number `12` becomes `"12"`).
   - `number`: a whole number. `12.0` and `12,00` are accepted; `12.5` is an error, and so are `1.000`
-    and `1,000` (1000 with a thousands separator, or 1?) and `1e3`.
+    and `1,000` (the step cannot tell a thousands separator from a decimal one), and `1e3`.
   - `decimal`/`price`: sent as text with a `.`, without rounding. `12,5` becomes `12.5`, and `12`
     becomes `12.00` (as in the ActionsJS step). With both `.` and `,` in a value, the last one is the
     decimal separator (`1.234,56` and `1,234.56` are both `1234.56`).
@@ -149,8 +149,8 @@ fail the step.
   `,`.
 - **The Result** says how many records were created and updated (the ActionsJS step returned
   `Finished processing N import lines.`).
-- **More date letters** are read leniently (`d-M-yyyy` and `dd-MM-yyyy` read the same text), but only
-  the letters listed above; date-fns knew more (`do`, `L`, `EEEE`, ...).
+- **Fewer date letters, read leniently.** Only the letters listed above are known; date-fns knew more
+  (`do`, `L`, `EEEE`, ...). Numbers are read leniently (`d-M-yyyy` and `dd-MM-yyyy` read the same text).
 - **Empty CSV values are `null`**, not empty text.
 - **The Unique property is a property**, not a column name with a separate Unique record type: the
   type comes from the property's kind.
@@ -165,44 +165,49 @@ answers the caller with `{"errors": [{"extensions": {"runtime": "wasmcloud", "st
 logging off, or with the URL as text, the response is fine. Seen on a canvas on 2026-11-29; most
 likely the platform's debug logging of the file value, not the step (see the learnings log).
 
-## Not tested yet
+## Tested on a canvas, and not yet
 
-Confirmed in the first canvas run: downloading over `wasi:http` from a file property URL (once
-spaces in it were encoded), the Import mapping as a Map, `createMany<Model>(input: $input)` and
-`upsertMany<Model>(input: $input)` through the host `request` function with the `helper-context`,
-the duplicate lookup query (which declares `$where: <Model>FilterInput`), and the Text Result.
-Confirmed on a canvas on 2026-11-29: a file property and a URL as text in the Import file option.
-Still to check:
+Ran on a canvas (test app, 2026-11-26 to 2026-11-30):
 
-- **The Unique property option** with no property selected: the platform passes `null`, which
-  failed the action as long as the parameter was a plain `list<betty-property-path>` (`can't access
-  property "length", vec26 is null`, 2026-11-30). It is now `option<list<...>>`. Confirmed on a canvas on 2026-11-30:
-  with no property selected, Deduplicate off runs and Deduplicate on fails with "select the Unique
-  property"; deduplication works on an email, number, decimal, price and the id property (which can
-  be selected); an Import mapping value as `about_me` and as `aboutMe` both match the property. The picker offers only the kinds the function.json schema
-  allows (string, text, email address, URL, list, integer, serial, decimal, price), so a phone
-  number or IBAN property cannot be selected.
+- Downloading over `wasi:http` from a file property URL (once spaces in it were encoded) and from a
+  URL as text; the Import mapping as a Map; a CSV import with `createMany<Model>(input: $input)`
+  and, with Deduplicate records on, `upsertMany<Model>(input: $input)` through the host `request`
+  function with the `helper-context`; the duplicate lookup with `$where: <Model>FilterInput`; the
+  text Result.
+- The Unique property option: with no property selected (it arrives as `null`, so the parameter is
+  `option<list<...>>`), Deduplicate off runs and Deduplicate on fails with "select the Unique
+  property"; deduplication on an email, number, decimal, price and the id property; an Import
+  mapping value as `about_me` and as `aboutMe`. The picker offers only the kinds the function.json
+  schema allows, so a phone number or IBAN property cannot be selected.
+- The speeds under Behaviour, up to 100,000 rows.
 
+Not yet run on a canvas:
+
+- The lookup sorted by id (`sort: { field: id, order: ASC }`), and deduplication timing with
+  requests of 10,000.
+- **The Column check and its two outputs** (record return `import-result` with `result` and
+  `column-errors`, the first written `%result` in the WIT because `result` is a WIT keyword): that
+  both bind on the canvas, and that a Condition step on an empty Column errors works.
+- **Belongs-to relations**: a plain id, and `{}` for no match, as in the ActionsJS step.
+- **Excel** files (xlsx, xls, ods).
 - **An action input variable of kind File** (a file uploaded in a form, not stored in a record) as
   the Import file: if it holds a reference rather than a URL, the step cannot download it and says
   the Import file is not a file with a url.
-- **The Column check and the two outputs** (record return `import-result` with `result` and
-  `column-errors`, the first written `%result` in the WIT because `result` is a WIT keyword): that
-  both outputs bind on the canvas, and that a Condition step on an empty Column errors works.
-
-- **The relation input**: a plain id, and `{}` for no match, as in the ActionsJS step.
 - **Default mapping values** for checkbox, number and relation properties: if a Map value typed as
   `true` or `4` arrives as text, the Data API may refuse it.
-- **Excel** files, and the Select value `id`.
-- **Size and time:** the file, its rows and the records are held in memory. No limit has been
-  measured; try a large file and note the result here.
+- **The messages changed after the canvas runs** (2026-12-07): two rows for one column or one
+  field in a mapping, the Excel hint without the Delimiter, the number hint, the download hints and
+  the refused https-to-http redirect, and the failed-write message.
+- **Size:** the file, its rows and the records are held in memory, and a CSV takes much more
+  memory than its size; no upper limit on rows has been found, the largest file run had 100,000
+  rows.
 
 ## Tests
 
 `cargo test -p import-records` runs the unit tests and `tests/mod.rs`, which runs the built
 component (`just build` first; needs Rust 1.94+ for wasmtime) with a stubbed `wasi:http` download
-and a mocked Data API. `parse_map`, `snake_to_camel` and `is_name` in `src/mapping.rs` also exist in the export-records
-step (PR #21): once both are merged, keep the copies the same.
+and a mocked Data API. `parse_map`, `json_kind`, `snake_to_camel` and `is_name` in `src/mapping.rs` also exist in the
+export-records step, which is not on `main` yet: once both are, keep the copies the same.
 
 ## Building
 

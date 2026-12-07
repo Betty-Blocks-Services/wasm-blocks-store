@@ -152,7 +152,17 @@ fn a_failed_download_is_reported_and_nothing_is_written() {
 
     let error = run.result.unwrap_err();
     assert!(error.contains("HTTP 403"), "{error}");
+    assert!(error.contains("a signed file URL expires"), "{error}");
     assert!(run.requests.is_empty());
+
+    // Only a refusal can be an expired URL.
+    let error = crate::run(404, "Not found", false, ColumnCheck::Off)
+        .result
+        .unwrap_err();
+    assert!(
+        error.ends_with("Check that the URL is correct and the file still exists"),
+        "{error}"
+    );
 }
 
 #[test]

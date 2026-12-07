@@ -111,6 +111,12 @@ fn resolve(from: &str, location: &str) -> String {
     format!("{scheme}://{base}/{location}")
 }
 
+/// A redirect from https to http would send the rest of the download unencrypted.
+fn is_downgrade(from: &str, to: &str) -> bool {
+    from.to_ascii_lowercase().starts_with("https://")
+        && to.to_ascii_lowercase().starts_with("http://")
+}
+
 /// The body of the file at `url`, following up to five redirects.
 pub fn download(url: &str) -> Result<Vec<u8>, String> {
     let mut current = url.to_string();
@@ -132,12 +138,24 @@ pub fn download(url: &str) -> Result<Vec<u8>, String> {
                 .ok_or_else(|| {
                     format!("Downloading the import file failed: HTTP {status} without a Location")
                 })?;
-            current = resolve(&current, location);
+            let next = resolve(&current, location);
+            if is_downgrade(&current, &next) {
+                return Err(String::from(
+                    "Downloading the import file failed: an https URL redirected to an http URL, which is not followed",
+                ));
+            }
+            current = next;
             continue;
         }
         if !(200..300).contains(&status) {
+            // Only a refusal can be an expired signed URL; a 404 or 500 is something else.
+            let check = if status == 401 || status == 403 {
+                "Check that the URL is correct and still valid (a signed file URL expires)"
+            } else {
+                "Check that the URL is correct and the file still exists"
+            };
             return Err(format!(
-                "Downloading the import file failed with HTTP {status}. Check that the URL is correct and still valid (a signed file URL expires)"
+                "Downloading the import file failed with HTTP {status}. {check}"
             ));
         }
         let length = response
@@ -283,5 +301,14 @@ mod tests {
             "https://a.nl/f.csv"
         );
         assert_eq!(resolve(from, "?x=2"), "https://a.nl/dir/file.csv?x=2");
+    }
+
+    #[test]
+    fn a_redirect_from_https_to_http_is_a_downgrade() {
+        assert!(is_downgrade("https://a.nl/f", "http://a.nl/f"));
+        assert!(is_downgrade("HTTPS://a.nl/f", "HTTP://b.nl/f"));
+        assert!(!is_downgrade("https://a.nl/f", "https://b.nl/f"));
+        assert!(!is_downgrade("http://a.nl/f", "http://b.nl/f"));
+        assert!(!is_downgrade("http://a.nl/f", "https://b.nl/f"));
     }
 }

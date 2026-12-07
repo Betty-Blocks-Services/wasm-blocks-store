@@ -74,7 +74,7 @@
       },
       "name": "import-mapping",
       "label": "Import mapping",
-      "info": "KEY = column name in the file, VALUE = database name of the property, e.g. first_name. For a belongs-to relation: model.property, e.g. company.name. End a KEY with * to mark a required column."
+      "info": "KEY = column name in the file, VALUE = database name of the property, e.g. first_name. For a belongs-to relation: model.property, e.g. company.name. A KEY ending in * must be in the file when Column check is Required columns."
     },
     {
       "meta": {
@@ -82,7 +82,7 @@
       },
       "name": "format-mapping",
       "label": "Format mapping for import columns",
-      "info": "KEY = column name, VALUE = checkbox, decimal, number, text, or Date, <format> (also Time, and Datetime,), e.g. Date, dd-MM-yyyy. Without a format, a CSV value is text and an Excel cell keeps its type (number, yes/no); use text to send text."
+      "info": "KEY = column name, VALUE = text, number, decimal, price, checkbox, or Date, Time or Datetime plus a pattern, e.g. Date, dd-MM-yyyy (Date alone: dd-MM-yyyy). Without a format a CSV value is text and an Excel cell keeps its type."
     },
     {
       "meta": {

@@ -181,25 +181,15 @@ impl Params {
             // The option gives the property's name as the Data API has it, or as the database
             // has it: both are camelCase here, as the Import mapping's properties are.
             let camel = mapping::snake_to_camel(name);
-            let columns: Vec<&MappedColumn> = import
+            // `mapped_columns` allows one column per property, so there is at most one.
+            let column = import
                 .iter()
-                .filter(|c| matches!(&c.target, Target::Property(p) if *p == camel))
-                .collect();
-            let column = match columns.as_slice() {
-                [column] => column,
-                [] => {
-                    return Err(format!(
+                .find(|c| matches!(&c.target, Target::Property(p) if *p == camel))
+                .ok_or_else(|| {
+                    format!(
                         "The Unique property \"{name}\" is not in the Import mapping: map the column of the file that holds it to {name}"
-                    ));
-                }
-                several => {
-                    let names: Vec<&str> = several.iter().map(|c| c.column.as_str()).collect();
-                    return Err(format!(
-                        "The Unique property \"{name}\" is mapped from several columns ({}) in the Import mapping: map one column to it",
-                        names.join(", ")
-                    ));
-                }
-            };
+                    )
+                })?;
             Some((column.column.clone(), kind))
         } else {
             None
@@ -419,8 +409,14 @@ fn import(table: &Table, params: &Params, request: Request) -> Result<Summary, S
     let index_of = |column: &str| column_index(table, column);
     let all_columns: Vec<&MappedColumn> = params.used_columns().collect();
     if params.import.iter().all(|c| index_of(&c.column).is_none()) {
+        // The Delimiter only applies to a CSV file.
+        let check = if table.excel {
+            "Check the column names"
+        } else {
+            "Check the column names and the Delimiter"
+        };
         return Err(format!(
-            "None of the columns of the Import mapping are in the file. The file has the columns: {}. Check the column names and the Delimiter",
+            "None of the columns of the Import mapping are in the file. The file has the columns: {}. {check}",
             file_columns(table)
         ));
     }
@@ -708,7 +704,10 @@ fn look_up_existing(
         .find(|c| c.column == column)
         .map(|c| &c.target)
     else {
-        unreachable!("checked in Params::new");
+        // `Params::new` only accepts a Unique property mapped from exactly one column.
+        return Err(format!(
+            "The column \"{column}\" of the Unique property is not mapped to a property of the Import model"
+        ));
     };
     let mut values: Vec<(String, Value)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -839,8 +838,15 @@ fn write(
         if let Err(error) = result {
             let first = chunk.first().map_or(0, |(number, _)| *number);
             let last = chunk.last().map_or(0, |(number, _)| *number);
+            // The records written before this stay: running the same file again creates them
+            // a second time unless deduplication finds them.
+            let again = if summary.created > 0 {
+                ". These stay: running the import again creates them again unless Deduplicate records is on"
+            } else {
+                ""
+            };
             return Err(format!(
-                "{} the records of rows {first} to {last} failed: {error}. Written before this: {} created, {} updated",
+                "{} the records of rows {first} to {last} failed: {error}. Written before this: {} created, {} updated{again}",
                 if create { "Creating" } else { "Updating" },
                 summary.created,
                 summary.updated
@@ -941,6 +947,7 @@ mod tests {
                         .collect(),
                 })
                 .collect(),
+            excel: false,
             excel_1904: false,
         }
     }
@@ -1104,7 +1111,7 @@ mod tests {
             run_with(&table(&["Age"], &[&["1"], &["two"]]), &params, &mut mock).unwrap_err();
         assert_eq!(
             error,
-            "Row 3, column \"Age\": \"two\" is not a whole number (write it without thousands separators, e.g. 1000). Nothing was imported"
+            "Row 3, column \"Age\": \"two\" is not a whole number. Nothing was imported"
         );
         assert!(mock.mutations.is_empty());
     }
@@ -1454,6 +1461,17 @@ mod tests {
             "{error}"
         );
         assert!(error.contains("Delimiter"), "{error}");
+
+        // The Delimiter does nothing for an Excel file, so it is not named there.
+        let excel = Table {
+            excel: true,
+            ..table(&["Naam", "Leeftijd"], &[&["Ann", "3"]])
+        };
+        let error = run_with(&excel, &params, &mut Mock::new(vec![])).unwrap_err();
+        assert!(
+            error.ends_with("The file has the columns: Naam, Leeftijd. Check the column names"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1656,7 +1674,7 @@ mod tests {
         let error = run_with(&table(&["Code"], &[&["a"], &["b"]]), &params, &mut mock).unwrap_err();
         assert_eq!(
             error,
-            "Updating the records of rows 2 to 2 failed: validation failed. Written before this: 1 created, 0 updated"
+            "Updating the records of rows 2 to 2 failed: validation failed. Written before this: 1 created, 0 updated. These stay: running the import again creates them again unless Deduplicate records is on"
         );
     }
 
@@ -1688,9 +1706,19 @@ mod tests {
             check(unique(r#"{"A": "company.name"}"#, "name", "STRING"))
                 .contains("not in the Import mapping")
         );
+        // Two columns for one property, or two rows for one column, are refused for any
+        // mapping (`mapping::mapped_columns`); the second was the case that panicked.
         assert!(
             check(unique(r#"{"A": "a", "B": "a"}"#, "a", "STRING"))
-                .contains("mapped from several columns (A, B)")
+                .contains("maps the columns \"A\" (a) and \"B\" (a) to the same field \"a\"")
+        );
+        assert!(
+            check(unique(
+                r#"{"Email": "company.name", "Email*": "email"}"#,
+                "email",
+                "STRING"
+            ))
+            .contains("two rows for the column \"Email\" (keys \"Email\" and \"Email*\")")
         );
         assert!(
             check(unique(r#"{"A": "a"}"#, "a", "DATE_TIME"))

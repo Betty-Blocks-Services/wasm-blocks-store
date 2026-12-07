@@ -14,7 +14,7 @@ Each entry: the fact, how it was found, and where it should eventually land in t
 
 **How found:** canvas runs with the action's run time.
 
-**Why it matters:** a step with 50,000 creates stays well under the 10-minute action limit. The deduplication run is about 8 times slower for the same rows; whether that is the lookup or `upsertMany` being slower than `createMany` was not measured, so do not assume either.
+**Why it matters:** a step with 50,000 creates stays well under the 10-minute action limit. 5,000 rows with deduplication took about 8 times as long as 5,000 rows without; these were separate runs and whether they used the same file was not recorded. Whether the difference is the lookup or `upsertMany` being slower than `createMany` was not measured, so do not assume either.
 
 **Where this lands:** `import-records/1.0/README.md`, and the crash course's section on Data API throughput.
 
@@ -36,11 +36,11 @@ The platform passes `null` for the empty option, and the generated code that low
 
 **How found:** canvas runs of `import-records` with Deduplicate records on (email property, id property) and off with no property selected.
 
-**Why it matters:** a parameter for an option that is not required must be an `option<...>` in the WIT, whatever its type; a plain `list<...>` or record only works when the option always has a value. The error names a generated variable (`vec26`), not the option, so it is hard to trace. The `name` and `kind` strings the option sends (database name or camelCase, which kind for the id) were not recorded in this run.
+**Why it matters:** a parameter for a Property option that is not required must be an `option<list<...>>` in the WIT; a plain `list<...>` only works when the option always has a value. Only a Property option was tested; other option types that are not required likely need `option<...>` too (unverified). The error names a generated variable (`vec26`), not the option, so it is hard to trace. The `name` and `kind` strings the option sends (database name or camelCase, which kind for the id) were not recorded in this run.
 
 **Where this lands:** the crash course's section on option types and WIT parameters, and `import-records/1.0/README.md`.
 
-**Status:** the `null` failure was observed on a canvas, 2026-11-30. The `option<list<...>>` fix passes the local tests and has not been run on a canvas yet.
+**Status:** the `null` failure was observed on a canvas, 2026-11-30. The `option<list<...>>` fix ran on a canvas the same day: with no property selected, Deduplicate off runs and Deduplicate on gives the step's own message. Confirmed.
 
 ---
 
@@ -89,7 +89,7 @@ as text. Whole numbers and other number variables arrive as JSON numbers.
 
 ## `createMany<Model>` and `upsertMany<Model>` mutations with an `$input` variable work through the host `request` function (2026-11-26)
 
-**Fact:** `import-records` 1.0 writes with `request(helper-context, "mutation { createMany<Model>(input: $input) { id } }", "{\"input\": [...]}")`: the `betty-blocks-types:data-api@3.0.0` host function with the `helper-context`, and the records as a GraphQL variable (`$input` is not declared in the document). On the canvas this created the records of an imported CSV, and with deduplication on, `upsertMany<Model>(input: $input)` (each input with the existing `id`) updated the matching records. The duplicate lookup, `query($where: <Model>FilterInput) { all<Model>(where: $where, skip:, take: 200) { ... } }` with `where` as a variable, worked too. This qualifies the 2026-10-23 entry below, where a direct `updatePerson(id:, input: { ... })` mutation with the input inline and no variables was refused: a direct mutation is not refused as such. Which difference matters (the bulk mutation, or the input as a variable) is not isolated.
+**Fact:** `import-records` 1.0 writes with `request(helper-context, "mutation { createMany<Model>(input: $input) { id } }", "{\"input\": [...]}")`: the `betty-blocks-types:data-api@3.0.0` host function with the `helper-context`, and the records as a GraphQL variable (`$input` is not declared in the document). On the canvas this created the records of an imported CSV, and with deduplication on, `upsertMany<Model>(input: $input)` (each input with the existing `id`) updated the matching records. The duplicate lookup, `query($where: <Model>FilterInput) { all<Model>(where: $where, skip:, take: 200) { ... } }` with `where` as a variable, worked too. This qualifies the 2026-10-23 entry below, where a direct `updatePerson(id:, input: { ... })` mutation with the input inline and no variables was refused: a direct mutation is not refused as such. Which difference matters (the bulk mutation, the input as a variable, or the app: a production-zone app then, a test app now) is not isolated.
 
 **How found:** the first canvas run of `import-records` on a test app.
 
@@ -125,7 +125,7 @@ as text. Whole numbers and other number variables arrive as JSON numbers.
 
 **Where this lands:** the crash course's section on testing a step that makes HTTP calls.
 
-**Status:** confirmed for GET in the test harness, 2026-11-26. Not yet run on a canvas.
+**Status:** confirmed for GET in the test harness, 2026-11-26. The same `waki` download ran on a canvas in `import-records` from 2026-11-26 on, so the step's code works live too; the harness itself only runs locally.
 
 ---
 

@@ -5,6 +5,8 @@ use std::io::Cursor;
 use calamine::{Data, Reader};
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 
+use crate::format;
+
 /// One cell of the file. A CSV file only gives `Empty` and `Text`; an Excel file keeps the type of
 /// the cell.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +34,8 @@ pub struct Table {
     pub headers: Vec<String>,
     /// The data rows. Rows with only empty cells are left out.
     pub rows: Vec<Row>,
+    /// The file is an Excel or OpenDocument workbook, not a CSV file.
+    pub excel: bool,
     /// The Excel workbook uses the 1904 date system: a date number counts from 1904-01-01.
     pub excel_1904: bool,
 }
@@ -176,6 +180,7 @@ pub fn read_csv(bytes: &[u8], delimiter: Option<u8>) -> Result<Table, String> {
     Ok(Table {
         headers,
         rows,
+        excel: false,
         excel_1904: false,
     })
 }
@@ -225,6 +230,7 @@ pub fn read_excel(bytes: Vec<u8>) -> Result<Table, String> {
     Ok(Table {
         headers,
         rows,
+        excel: true,
         excel_1904,
     })
 }
@@ -237,7 +243,10 @@ fn cell_of(data: &Data) -> Cell {
         Data::Int(number) => Cell::Integer(*number),
         Data::Float(number) => Cell::Number(*number),
         Data::Bool(value) => Cell::Bool(*value),
-        Data::DateTime(value) => match value.as_datetime() {
+        Data::DateTime(value) => match format::is_excel_serial(value.as_f64())
+            .then(|| value.as_datetime())
+            .flatten()
+        {
             Some(datetime) => Cell::DateTime(datetime),
             None => Cell::Number(value.as_f64()),
         },
@@ -461,6 +470,7 @@ mod excel_tests {
         let bytes = workbook.save_to_buffer().unwrap();
 
         let table = read_excel(bytes).unwrap();
+        assert!(table.excel);
         assert_eq!(table.headers, ["Name", "Age", "Born", "Ok"]);
         assert_eq!(
             table.rows,
