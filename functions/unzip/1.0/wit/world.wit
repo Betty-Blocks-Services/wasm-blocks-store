@@ -2,11 +2,12 @@ package betty-blocks:unzip@1.0.0;
 
 interface unzip {
     use betty-blocks-types:data-api/data-api@3.0.0.{helper-context};
-    use betty-blocks-types:types/types@3.0.0.{betty-model, betty-property};
+    use betty-blocks-types:types/types@3.0.0.{betty-model, betty-property, betty-value};
 
-    // A Value option arrives as JSON (the native steps type it `betty-value = json-string`). A
-    // named alias, not a bare `string`, for the result too, as the native init-array step returns
-    // its Array output (read from its source; the platform is expected to JSON-parse it).
+    // The zip file is a Value option, so its parameter is `betty-value`: the IDE reads the type's
+    // name, and takes a `json-string` for a Map option. It arrives as JSON.
+    // The result is a named alias, not a bare `string`, as the native init-array step returns its
+    // Array output (read from its source; the platform is expected to JSON-parse it).
     type json-string = string;
 
     // Parameter names match the option names in function.json one-to-one (bb functions validate
@@ -14,7 +15,7 @@ interface unzip {
     // A Property option arrives as a list (the platform passes [{ kind, name }]).
     unzip: func(
         helper-context: helper-context,
-        zip-file: json-string,
+        zip-file: betty-value,
         model-target: betty-model,
         property-target: list<betty-property>,
     ) -> result<json-string, string>;
