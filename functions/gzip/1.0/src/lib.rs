@@ -13,7 +13,7 @@ use base64::alphabet::STANDARD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use flate2::{Compression, GzBuilder};
 
-use crate::bindings::exports::betty_blocks::gzip::gzip::Guest;
+use crate::bindings::exports::betty_blocks::gzip::gzip::{Guest, InputEncoding as Encoding};
 
 /// The most bytes this step accepts after decoding its input. A guard against payloads that
 /// would exhaust the component's memory; the platform's own limits for a text value have not
@@ -32,23 +32,6 @@ const BASE64: GeneralPurpose = GeneralPurpose::new(
         .with_encode_padding(true)
         .with_decode_padding_mode(DecodePaddingMode::Indifferent),
 );
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Encoding {
-    Utf8,
-    Base64,
-}
-
-fn parse_encoding(value: &str, label: &str, default: Encoding) -> Result<Encoding, String> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "" => Ok(default),
-        "utf8" | "utf-8" => Ok(Encoding::Utf8),
-        "base64" => Ok(Encoding::Base64),
-        other => Err(format!(
-            "\"{label}\" must be \"utf8\" or \"base64\", found \"{other}\" — pick one of the two values in the step's \"{label}\" option"
-        )),
-    }
-}
 
 fn too_large(size: usize) -> String {
     format!(
@@ -105,8 +88,7 @@ fn compress(input: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 /// The result is always base64: gzip output starts with 1f 8b, which is never valid UTF-8.
-fn run(data: &str, input_encoding: &str) -> Result<String, String> {
-    let input_encoding = parse_encoding(input_encoding, "Input encoding", Encoding::Utf8)?;
+fn run(data: &str, input_encoding: Encoding) -> Result<String, String> {
     let input = decode_input(data, input_encoding)?;
     Ok(BASE64.encode(compress(&input)?))
 }
@@ -114,8 +96,8 @@ fn run(data: &str, input_encoding: &str) -> Result<String, String> {
 struct Gzip;
 
 impl Guest for Gzip {
-    fn gzip(data: Option<String>, input_encoding: String) -> Result<String, String> {
-        run(data.as_deref().unwrap_or_default(), &input_encoding)
+    fn gzip(data: Option<String>, input_encoding: Encoding) -> Result<String, String> {
+        run(data.as_deref().unwrap_or_default(), input_encoding)
     }
 }
 
@@ -125,20 +107,20 @@ mod tests {
 
     #[test]
     fn output_starts_with_the_gzip_magic_bytes() {
-        let result = run("<xml/>", "utf8").unwrap();
+        let result = run("<xml/>", Encoding::Utf8).unwrap();
         assert!(result.starts_with("H4sI"), "result was: {result}");
     }
 
     #[test]
     fn same_input_gives_identical_output() {
-        let first = run("hello hello hello", "utf8").unwrap();
-        let second = run("hello hello hello", "utf8").unwrap();
+        let first = run("hello hello hello", Encoding::Utf8).unwrap();
+        let second = run("hello hello hello", Encoding::Utf8).unwrap();
         assert_eq!(first, second);
     }
 
     #[test]
     fn header_has_mtime_zero() {
-        let compressed = BASE64.decode(run("abc", "utf8").unwrap()).unwrap();
+        let compressed = BASE64.decode(run("abc", Encoding::Utf8).unwrap()).unwrap();
         assert_eq!(&compressed[..3], &[0x1f, 0x8b, 0x08]);
         assert_eq!(&compressed[4..8], &[0, 0, 0, 0]);
     }
@@ -148,8 +130,8 @@ mod tests {
         let xml = "<Document><Amount>12.50</Amount></Document>";
         let as_base64 = BASE64.encode(xml);
         assert_eq!(
-            run(&as_base64, "base64").unwrap(),
-            run(xml, "utf8").unwrap()
+            run(&as_base64, Encoding::Base64).unwrap(),
+            run(xml, Encoding::Utf8).unwrap()
         );
     }
 
@@ -162,12 +144,10 @@ mod tests {
             &encoded[..10],
             encoded[10..].trim_end_matches('=')
         );
-        assert_eq!(run(&wrapped, "base64").unwrap(), run(xml, "utf8").unwrap());
-    }
-
-    #[test]
-    fn empty_encoding_uses_the_default() {
-        assert_eq!(run("abc", "").unwrap(), run("abc", "utf8").unwrap());
+        assert_eq!(
+            run(&wrapped, Encoding::Base64).unwrap(),
+            run(xml, Encoding::Utf8).unwrap()
+        );
     }
 
     #[test]
@@ -183,20 +163,14 @@ mod tests {
 
     #[test]
     fn invalid_base64_is_a_clear_error() {
-        let error = run("not base64!", "base64").unwrap_err();
+        let error = run("not base64!", Encoding::Base64).unwrap_err();
         assert!(error.contains("not valid base64"), "error was: {error}");
     }
 
     #[test]
     fn url_safe_base64_gets_a_hint() {
-        let error = run("ab-_", "base64").unwrap_err();
+        let error = run("ab-_", Encoding::Base64).unwrap_err();
         assert!(error.contains("URL-safe"), "error was: {error}");
-    }
-
-    #[test]
-    fn unknown_encoding_is_a_clear_error() {
-        let error = run("abc", "hex").unwrap_err();
-        assert!(error.contains("\"Input encoding\""), "error was: {error}");
     }
 
     #[test]

@@ -61,7 +61,6 @@ tests through a real component instance).
   step does not decode it. Such a key gives a different HMAC here.
 - **SHA-1 and MD5 are not secure** against deliberate collisions. Only use them where another
   system requires them, or for a fingerprint that does not need to be secure.
-- **Errors** name the option to check: an HMAC without a secret key, a secret key with a plain
-  hash (likely the wrong algorithm was picked), or an unknown Algorithm or Output encoding value.
-  The Algorithm value also accepts the classic names, such as `hmac_sha256`.
+- **Errors** name the option to check: an HMAC without a secret key, or a secret key with a
+  plain hash (likely the wrong algorithm was picked).
 - No size limit of its own: the text is already in memory when the step runs.

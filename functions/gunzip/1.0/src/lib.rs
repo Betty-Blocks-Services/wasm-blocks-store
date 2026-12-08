@@ -13,7 +13,7 @@ use base64::alphabet::STANDARD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use flate2::bufread::GzDecoder;
 
-use crate::bindings::exports::betty_blocks::gunzip::gunzip::Guest;
+use crate::bindings::exports::betty_blocks::gunzip::gunzip::{Guest, OutputEncoding as Encoding};
 
 /// The most bytes this step accepts after decoding its input, and the most it will produce when
 /// decompressing (a small gzip stream can expand to gigabytes). A guard against payloads that
@@ -33,23 +33,6 @@ const BASE64: GeneralPurpose = GeneralPurpose::new(
         .with_encode_padding(true)
         .with_decode_padding_mode(DecodePaddingMode::Indifferent),
 );
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Encoding {
-    Utf8,
-    Base64,
-}
-
-fn parse_encoding(value: &str, label: &str, default: Encoding) -> Result<Encoding, String> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "" => Ok(default),
-        "utf8" | "utf-8" => Ok(Encoding::Utf8),
-        "base64" => Ok(Encoding::Base64),
-        other => Err(format!(
-            "\"{label}\" must be \"utf8\" or \"base64\", found \"{other}\" — pick one of the two values in the step's \"{label}\" option"
-        )),
-    }
-}
 
 fn too_large(size: usize) -> String {
     format!(
@@ -133,8 +116,7 @@ fn decompress(input: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Data is always base64: gzip data starts with 1f 8b, which is never valid UTF-8, so it cannot
 /// arrive as text.
-fn run(data: &str, output_encoding: &str) -> Result<String, String> {
-    let output_encoding = parse_encoding(output_encoding, "Output encoding", Encoding::Utf8)?;
+fn run(data: &str, output_encoding: Encoding) -> Result<String, String> {
     // decode_base64 also enforces MAX_INPUT_BYTES: its size estimate is exact for valid base64.
     let input = decode_base64(data)?;
     let decompressed = decompress(&input)?;
@@ -144,8 +126,8 @@ fn run(data: &str, output_encoding: &str) -> Result<String, String> {
 struct Gunzip;
 
 impl Guest for Gunzip {
-    fn gunzip(data: Option<String>, output_encoding: String) -> Result<String, String> {
-        run(data.as_deref().unwrap_or_default(), &output_encoding)
+    fn gunzip(data: Option<String>, output_encoding: Encoding) -> Result<String, String> {
+        run(data.as_deref().unwrap_or_default(), output_encoding)
     }
 }
 
@@ -159,45 +141,40 @@ mod tests {
 
     #[test]
     fn decompresses_real_gzip_output() {
-        assert_eq!(run(HELLO_GZIP, "utf8").unwrap(), "hello");
-    }
-
-    #[test]
-    fn empty_encoding_uses_the_default() {
-        assert_eq!(run(HELLO_GZIP, "").unwrap(), "hello");
+        assert_eq!(run(HELLO_GZIP, Encoding::Utf8).unwrap(), "hello");
     }
 
     #[test]
     fn base64_output_returns_the_raw_bytes_encoded() {
-        assert_eq!(run(HELLO_GZIP, "base64").unwrap(), "aGVsbG8=");
+        assert_eq!(run(HELLO_GZIP, Encoding::Base64).unwrap(), "aGVsbG8=");
     }
 
     #[test]
     fn concatenated_members_are_all_decompressed() {
         let member = BASE64.decode(HELLO_GZIP).unwrap();
         let twice = BASE64.encode([member.clone(), member].concat());
-        assert_eq!(run(&twice, "utf8").unwrap(), "hellohello");
+        assert_eq!(run(&twice, Encoding::Utf8).unwrap(), "hellohello");
     }
 
     #[test]
     fn trailing_nul_padding_is_ignored() {
         let mut bytes = BASE64.decode(HELLO_GZIP).unwrap();
         bytes.extend([0u8; 512]);
-        assert_eq!(run(&BASE64.encode(bytes), "utf8").unwrap(), "hello");
+        assert_eq!(run(&BASE64.encode(bytes), Encoding::Utf8).unwrap(), "hello");
     }
 
     #[test]
     fn trailing_garbage_is_ignored() {
         let mut bytes = BASE64.decode(HELLO_GZIP).unwrap();
         bytes.extend(b"junk");
-        assert_eq!(run(&BASE64.encode(bytes), "utf8").unwrap(), "hello");
+        assert_eq!(run(&BASE64.encode(bytes), Encoding::Utf8).unwrap(), "hello");
     }
 
     #[test]
     fn a_broken_second_member_is_still_an_error() {
         let mut bytes = BASE64.decode(HELLO_GZIP).unwrap();
         bytes.extend([0x1f, 0x8b, 0x08]);
-        let error = run(&BASE64.encode(bytes), "utf8").unwrap_err();
+        let error = run(&BASE64.encode(bytes), Encoding::Utf8).unwrap_err();
         assert!(
             error.contains("not a valid gzip stream"),
             "error was: {error}"
@@ -207,14 +184,14 @@ mod tests {
     #[test]
     fn empty_data_is_a_clear_error() {
         for data in ["", "  \n"] {
-            let error = run(data, "utf8").unwrap_err();
+            let error = run(data, Encoding::Utf8).unwrap_err();
             assert!(error.contains("\"Data\" is empty"), "error was: {error}");
         }
     }
 
     #[test]
     fn non_gzip_input_is_a_clear_error() {
-        let error = run(&BASE64.encode("<xml/>"), "utf8").unwrap_err();
+        let error = run(&BASE64.encode("<xml/>"), Encoding::Utf8).unwrap_err();
         assert!(error.contains("not gzip data"), "error was: {error}");
     }
 
@@ -222,7 +199,7 @@ mod tests {
     fn truncated_gzip_is_a_clear_error() {
         let bytes = BASE64.decode(HELLO_GZIP).unwrap();
         let truncated = BASE64.encode(&bytes[..bytes.len() - 6]);
-        let error = run(&truncated, "utf8").unwrap_err();
+        let error = run(&truncated, Encoding::Utf8).unwrap_err();
         assert!(
             error.contains("not a valid gzip stream"),
             "error was: {error}"
@@ -242,7 +219,7 @@ mod tests {
 
     #[test]
     fn plain_text_data_is_a_clear_error() {
-        let error = run("<Document/>", "utf8").unwrap_err();
+        let error = run("<Document/>", Encoding::Utf8).unwrap_err();
         assert!(
             error.contains("not valid base64") && error.contains("plain text"),
             "error was: {error}"
@@ -251,7 +228,7 @@ mod tests {
 
     #[test]
     fn invalid_base64_is_a_clear_error() {
-        let error = run("H4sI***", "utf8").unwrap_err();
+        let error = run("H4sI***", Encoding::Utf8).unwrap_err();
         assert!(error.contains("not valid base64"), "error was: {error}");
     }
 

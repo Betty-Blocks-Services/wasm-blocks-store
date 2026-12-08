@@ -11,7 +11,7 @@ use base64::alphabet::{STANDARD, URL_SAFE};
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use base64::{DecodeError, Engine};
 
-use crate::bindings::exports::betty_blocks::base64_text::base64_text::Guest;
+use crate::bindings::exports::betty_blocks::base64_text::base64_text::{Alphabet, Guest, Mode};
 
 struct Base64Text;
 
@@ -36,38 +36,6 @@ const URL_SAFE_ENGINE: GeneralPurpose = GeneralPurpose::new(
         .with_decode_padding_mode(DecodePaddingMode::Indifferent)
         .with_decode_allow_trailing_bits(true),
 );
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Mode {
-    Encode,
-    Decode,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Alphabet {
-    Standard,
-    UrlSafe,
-}
-
-fn parse_mode(value: &str) -> Result<Mode, String> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "encode" => Ok(Mode::Encode),
-        "decode" => Ok(Mode::Decode),
-        other => Err(format!(
-            "\"Mode\" must be \"encode\" or \"decode\", found \"{other}\" — pick one of the two values in the step's \"Mode\" option"
-        )),
-    }
-}
-
-fn parse_alphabet(value: &str) -> Result<Alphabet, String> {
-    match value.trim().to_ascii_lowercase().replace('_', "-").as_str() {
-        "" | "standard" => Ok(Alphabet::Standard),
-        "url-safe" | "urlsafe" => Ok(Alphabet::UrlSafe),
-        other => Err(format!(
-            "\"Alphabet\" must be \"standard\" or \"url-safe\", found \"{other}\" — pick one of the two values in the step's \"Alphabet\" option"
-        )),
-    }
-}
 
 fn engine(alphabet: Alphabet) -> &'static GeneralPurpose {
     match alphabet {
@@ -179,10 +147,7 @@ fn decode(text: &str, alphabet: Alphabet) -> Result<String, String> {
     })
 }
 
-fn base64_text(mode: &str, text: &str, alphabet: &str) -> Result<String, String> {
-    // Validate every option before doing any work, so a misconfiguration is reported first.
-    let mode = parse_mode(mode)?;
-    let alphabet = parse_alphabet(alphabet)?;
+fn base64_text(mode: Mode, text: &str, alphabet: Alphabet) -> Result<String, String> {
     match mode {
         Mode::Encode => Ok(match alphabet {
             Alphabet::Standard => STANDARD_ENGINE.encode(text),
@@ -193,8 +158,8 @@ fn base64_text(mode: &str, text: &str, alphabet: &str) -> Result<String, String>
 }
 
 impl Guest for Base64Text {
-    fn base64_text(mode: String, text: Option<String>, alphabet: String) -> Result<String, String> {
-        base64_text(&mode, text.as_deref().unwrap_or_default(), &alphabet)
+    fn base64_text(mode: Mode, text: Option<String>, alphabet: Alphabet) -> Result<String, String> {
+        base64_text(mode, text.as_deref().unwrap_or_default(), alphabet)
     }
 }
 
@@ -213,8 +178,14 @@ mod tests {
             ("fooba", "Zm9vYmE="),
             ("foobar", "Zm9vYmFy"),
         ] {
-            assert_eq!(base64_text("encode", text, "standard").unwrap(), expected);
-            assert_eq!(base64_text("decode", expected, "standard").unwrap(), text);
+            assert_eq!(
+                base64_text(Mode::Encode, text, Alphabet::Standard).unwrap(),
+                expected
+            );
+            assert_eq!(
+                base64_text(Mode::Decode, expected, Alphabet::Standard).unwrap(),
+                text
+            );
         }
     }
 
@@ -223,11 +194,11 @@ mod tests {
         // base64_encode("test") >>> "dGVzdA==" and base64_decode(var:base64, "string") >>> "test"
         // (docs.bettyblocks.com/classic-docs/classic-expression-reference).
         assert_eq!(
-            base64_text("encode", "test", "standard").unwrap(),
+            base64_text(Mode::Encode, "test", Alphabet::Standard).unwrap(),
             "dGVzdA=="
         );
         assert_eq!(
-            base64_text("decode", "dGVzdA==", "standard").unwrap(),
+            base64_text(Mode::Decode, "dGVzdA==", Alphabet::Standard).unwrap(),
             "test"
         );
     }
@@ -236,11 +207,11 @@ mod tests {
     fn encodes_the_utf8_bytes_of_the_text() {
         // `printf 'café ✓' | base64`
         assert_eq!(
-            base64_text("encode", "café ✓", "standard").unwrap(),
+            base64_text(Mode::Encode, "café ✓", Alphabet::Standard).unwrap(),
             "Y2Fmw6kg4pyT"
         );
         assert_eq!(
-            base64_text("decode", "Y2Fmw6kg4pyT", "standard").unwrap(),
+            base64_text(Mode::Decode, "Y2Fmw6kg4pyT", Alphabet::Standard).unwrap(),
             "café ✓"
         );
     }
@@ -249,37 +220,45 @@ mod tests {
     fn url_safe_uses_dash_and_underscore_without_padding() {
         // UTF-8 bytes ef af bf 3f: `printf '\xef\xaf\xbf?' | base64` gives "76+/Pw==".
         let text = "\u{fbff}?";
-        assert_eq!(base64_text("encode", text, "standard").unwrap(), "76+/Pw==");
-        assert_eq!(base64_text("encode", text, "url-safe").unwrap(), "76-_Pw");
-        assert_eq!(base64_text("decode", "76-_Pw", "url-safe").unwrap(), text);
-        assert_eq!(base64_text("decode", "76-_Pw==", "url-safe").unwrap(), text);
+        assert_eq!(
+            base64_text(Mode::Encode, text, Alphabet::Standard).unwrap(),
+            "76+/Pw=="
+        );
+        assert_eq!(
+            base64_text(Mode::Encode, text, Alphabet::UrlSafe).unwrap(),
+            "76-_Pw"
+        );
+        assert_eq!(
+            base64_text(Mode::Decode, "76-_Pw", Alphabet::UrlSafe).unwrap(),
+            text
+        );
+        assert_eq!(
+            base64_text(Mode::Decode, "76-_Pw==", Alphabet::UrlSafe).unwrap(),
+            text
+        );
     }
 
     #[test]
     fn decoding_ignores_line_breaks_and_missing_padding() {
         assert_eq!(
-            base64_text("decode", "Zm9v\r\nYmE\n", "standard").unwrap(),
+            base64_text(Mode::Decode, "Zm9v\r\nYmE\n", Alphabet::Standard).unwrap(),
             "fooba"
         );
     }
 
     #[test]
-    fn empty_alphabet_defaults_to_standard() {
-        assert_eq!(base64_text("encode", "f", "").unwrap(), "Zg==");
-    }
-
-    #[test]
     fn decoding_the_wrong_alphabet_says_which_one_to_pick() {
-        let error = base64_text("decode", "76-_Pw", "standard").unwrap_err();
+        let error = base64_text(Mode::Decode, "76-_Pw", Alphabet::Standard).unwrap_err();
         assert!(error.contains("set \"Alphabet\" to url-safe"), "{error}");
 
-        let error = base64_text("decode", "76+/Pw==", "url-safe").unwrap_err();
+        let error = base64_text(Mode::Decode, "76+/Pw==", Alphabet::UrlSafe).unwrap_err();
         assert!(error.contains("set \"Alphabet\" to standard"), "{error}");
     }
 
     #[test]
     fn plain_text_with_a_dash_is_not_sent_to_the_other_alphabet() {
-        let error = base64_text("decode", "order-123 shipped!", "standard").unwrap_err();
+        let error =
+            base64_text(Mode::Decode, "order-123 shipped!", Alphabet::Standard).unwrap_err();
         assert!(error.contains("set \"Mode\" to encode"), "{error}");
         assert!(!error.contains("url-safe"), "{error}");
     }
@@ -287,7 +266,7 @@ mod tests {
     #[test]
     fn text_that_does_not_decode_with_the_other_alphabet_gets_the_generic_hint() {
         for text in ["ORDER-12345", "my-value", "my_value!"] {
-            let error = base64_text("decode", text, "standard").unwrap_err();
+            let error = base64_text(Mode::Decode, text, Alphabet::Standard).unwrap_err();
             assert!(error.contains("set \"Mode\" to encode"), "{error}");
             assert!(!error.contains("url-safe"), "{error}");
         }
@@ -296,7 +275,7 @@ mod tests {
     #[test]
     fn only_text_that_starts_like_a_jwt_header_is_called_a_jwt() {
         for text in ["www.example.com", "1.2.3"] {
-            let error = base64_text("decode", text, "url-safe").unwrap_err();
+            let error = base64_text(Mode::Decode, text, Alphabet::UrlSafe).unwrap_err();
             assert!(!error.contains("JWT"), "{error}");
             assert!(error.contains("set \"Mode\" to encode"), "{error}");
         }
@@ -304,73 +283,70 @@ mod tests {
 
     #[test]
     fn an_invalid_character_is_located_in_the_text_as_passed_in() {
-        let error = base64_text("decode", "SGVsbG8!", "standard").unwrap_err();
+        let error = base64_text(Mode::Decode, "SGVsbG8!", Alphabet::Standard).unwrap_err();
         assert!(error.contains("character 8 (\"!\")"), "{error}");
         assert!(!error.contains(".."), "{error}");
 
         // The line break counts: the `!` is the ninth character of what the builder passed in.
-        let error = base64_text("decode", "SGVs\nbG8!", "standard").unwrap_err();
+        let error = base64_text(Mode::Decode, "SGVs\nbG8!", Alphabet::Standard).unwrap_err();
         assert!(error.contains("character 9 (\"!\")"), "{error}");
 
-        let error = base64_text("decode", "Zm9vé", "standard").unwrap_err();
+        let error = base64_text(Mode::Decode, "Zm9vé", Alphabet::Standard).unwrap_err();
         assert!(error.contains("character 5 (\"é\")"), "{error}");
     }
 
     #[test]
     fn a_wrong_length_is_named() {
-        let error = base64_text("decode", "Zm9vY", "standard").unwrap_err();
+        let error = base64_text(Mode::Decode, "Zm9vY", Alphabet::Standard).unwrap_err();
         assert!(error.contains("wrong length"), "{error}");
     }
 
     #[test]
     fn text_in_another_encoding_is_named() {
         // `printf 'caf\xe9' | base64`: café in Latin-1.
-        let error = base64_text("decode", "Y2Fm6Q==", "standard").unwrap_err();
+        let error = base64_text(Mode::Decode, "Y2Fm6Q==", Alphabet::Standard).unwrap_err();
         assert!(error.contains("not UTF-8 text"), "{error}");
         assert!(error.contains("another encoding"), "{error}");
     }
 
     #[test]
-    fn option_values_are_normalised() {
-        assert_eq!(base64_text(" Decode ", "Zg==", "standard").unwrap(), "f");
-        assert_eq!(base64_text("ENCODE", "f", " Standard ").unwrap(), "Zg==");
-        for alphabet in ["URL_SAFE", "urlsafe", " url-safe "] {
-            assert_eq!(
-                base64_text("decode", "76-_Pw", alphabet).unwrap(),
-                "\u{fbff}?"
-            );
-        }
-    }
-
-    #[test]
     fn whitespace_only_text_decodes_to_an_empty_result() {
-        assert_eq!(base64_text("decode", " \r\n\t", "standard").unwrap(), "");
+        assert_eq!(
+            base64_text(Mode::Decode, " \r\n\t", Alphabet::Standard).unwrap(),
+            ""
+        );
     }
 
     #[test]
     fn a_whole_jwt_says_to_decode_the_payload() {
         let error = base64_text(
-            "decode",
+            Mode::Decode,
             "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2ln",
-            "url-safe",
+            Alphabet::UrlSafe,
         )
         .unwrap_err();
         assert!(error.contains("decode only the middle part"), "{error}");
         assert_eq!(
-            base64_text("decode", "eyJzdWIiOiIxMjM0In0", "url-safe").unwrap(),
+            base64_text(Mode::Decode, "eyJzdWIiOiIxMjM0In0", Alphabet::UrlSafe).unwrap(),
             "{\"sub\":\"1234\"}"
         );
     }
 
     #[test]
     fn leftover_bits_in_the_last_character_are_ignored() {
-        assert_eq!(base64_text("decode", "Zh==", "standard").unwrap(), "f");
-        assert_eq!(base64_text("decode", "Zh", "url-safe").unwrap(), "f");
+        assert_eq!(
+            base64_text(Mode::Decode, "Zh==", Alphabet::Standard).unwrap(),
+            "f"
+        );
+        assert_eq!(
+            base64_text(Mode::Decode, "Zh", Alphabet::UrlSafe).unwrap(),
+            "f"
+        );
     }
 
     #[test]
     fn decoding_plain_text_is_refused() {
-        let error = base64_text("decode", "hello world!", "standard").unwrap_err();
+        let error = base64_text(Mode::Decode, "hello world!", Alphabet::Standard).unwrap_err();
         assert!(error.contains("\"Text\" is not valid base64"), "{error}");
         assert!(error.contains("set \"Mode\" to encode"), "{error}");
     }
@@ -378,16 +354,7 @@ mod tests {
     #[test]
     fn decoding_binary_data_is_refused() {
         // A PNG signature: 89 50 4e 47.
-        let error = base64_text("decode", "iVBORw==", "standard").unwrap_err();
+        let error = base64_text(Mode::Decode, "iVBORw==", Alphabet::Standard).unwrap_err();
         assert!(error.contains("not UTF-8 text"), "{error}");
-    }
-
-    #[test]
-    fn unknown_values_name_the_option() {
-        let error = base64_text("reverse", "x", "standard").unwrap_err();
-        assert!(error.contains("\"Mode\""), "{error}");
-
-        let error = base64_text("encode", "x", "base32").unwrap_err();
-        assert!(error.contains("\"Alphabet\""), "{error}");
     }
 }

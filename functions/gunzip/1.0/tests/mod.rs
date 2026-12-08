@@ -8,8 +8,9 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use bindings::exports::betty_blocks::gunzip::gunzip::OutputEncoding as Encoding;
 
-fn gunzip(data: &str, output_encoding: &str) -> Result<String, String> {
+fn gunzip(data: &str, output_encoding: Encoding) -> Result<String, String> {
     let harness = bindings::harness();
     let mut component = bindings::instantiate(harness);
     component
@@ -75,7 +76,7 @@ fn round_trips_through_a_real_component_instance() {
         large_xml(),
     ] {
         let compressed = STANDARD.encode(gzip_natively(input.as_bytes()));
-        assert_eq!(gunzip(&compressed, "utf8").unwrap(), input);
+        assert_eq!(gunzip(&compressed, Encoding::Utf8).unwrap(), input);
     }
 }
 
@@ -86,7 +87,7 @@ fn decompresses_system_gzip_output() {
         return;
     };
     let compressed = STANDARD.encode(compressed);
-    assert_eq!(gunzip(&compressed, "utf8").unwrap(), xml);
+    assert_eq!(gunzip(&compressed, Encoding::Utf8).unwrap(), xml);
 }
 
 #[test]
@@ -94,14 +95,14 @@ fn trailing_nul_padding_is_ignored_like_gzip_d_does() {
     let mut padded = gzip_natively(b"Hello, world!");
     padded.extend([0u8; 512]);
     assert_eq!(
-        gunzip(&STANDARD.encode(padded), "utf8").unwrap(),
+        gunzip(&STANDARD.encode(padded), Encoding::Utf8).unwrap(),
         "Hello, world!"
     );
 }
 
 #[test]
 fn empty_data_is_an_error_not_a_trap() {
-    let error = gunzip("", "utf8").unwrap_err();
+    let error = gunzip("", Encoding::Utf8).unwrap_err();
     assert!(error.contains("\"Data\" is empty"), "error was: {error}");
 }
 
@@ -110,21 +111,21 @@ fn binary_content_comes_back_as_base64() {
     let bytes: Vec<u8> = (0..=255).collect();
     let compressed = STANDARD.encode(gzip_natively(&bytes));
     assert_eq!(
-        gunzip(&compressed, "base64").unwrap(),
+        gunzip(&compressed, Encoding::Base64).unwrap(),
         STANDARD.encode(&bytes)
     );
-    let error = gunzip(&compressed, "utf8").unwrap_err();
+    let error = gunzip(&compressed, Encoding::Utf8).unwrap_err();
     assert!(error.contains("not valid UTF-8"), "error was: {error}");
 }
 
 #[test]
 fn non_gzip_input_is_an_error_not_a_trap() {
-    let error = gunzip(&STANDARD.encode("<Document/>"), "utf8").unwrap_err();
+    let error = gunzip(&STANDARD.encode("<Document/>"), Encoding::Utf8).unwrap_err();
     assert!(error.contains("not gzip data"), "error was: {error}");
 }
 
 #[test]
 fn invalid_base64_is_an_error_not_a_trap() {
-    let error = gunzip("H4sI %% broken", "utf8").unwrap_err();
+    let error = gunzip("H4sI %% broken", Encoding::Utf8).unwrap_err();
     assert!(error.contains("not valid base64"), "error was: {error}");
 }

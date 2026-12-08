@@ -105,7 +105,7 @@
         "default": "results",
         "values": [
           { "label": "Results", "value": "results" },
-          { "label": "Total count", "value": "totalCount" }
+          { "label": "Total count", "value": "total-count" }
         ],
         "validations": {
           "required": true

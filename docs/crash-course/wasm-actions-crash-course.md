@@ -491,6 +491,28 @@ Across the example components, the option "meta.type" values in use are:
   Output          all step-producing components             Declares the step's output variable; output.type is Text or Object depending on shape.
   --------------- ----------------------------------------- --------------------------------------------------------------------------------------------------------------------------------------------
 
+**Each option type needs a matching WIT parameter type.** The IDE reads the name of the WIT type to decide which option type a parameter is, and refuses a function.json that says otherwise when you edit the function JSON in the IDE ("Option "x" can not change from Text to Select, the component does not accept that"). `bb functions publish` does not check this, so a mismatch only shows up there.
+
+  --------------- --------------------------------------------------------------------------------------------------
+  **type**        **WIT parameter type**
+
+  Text            `string`, or `option<string>` when it may be empty
+
+  Select          an `enum` whose case names are the option's values (`%record` for a WIT keyword; kebab-case, so `total-count`, not `totalCount`)
+
+  Value           `betty-value` from `betty-blocks-types:types` (a JSON string). A `json-string` is read as Map, not Value
+
+  Map             `json-string` (a named alias of `string`)
+
+  Boolean         `option<bool>`
+
+  Number          `option<u32>` (or another number type)
+
+  Model           `betty-model`
+
+  Property        `list<betty-property>`, or `option<list<...>>` when it is not required
+  --------------- --------------------------------------------------------------------------------------------------
+
 Other function.json fields worth knowing: category groups the step in the palette (Misc, Templates, Web Flow, Endpoint, ...); icon.name/color set its palette icon; yields (seen as "NONE" throughout the examples) is reserved for steps that branch/yield control flow; configuration.dependsOn lets one option clear or otherwise react to another option changing (used by Property depending on Model).
 
 Auto-generated configuration forms

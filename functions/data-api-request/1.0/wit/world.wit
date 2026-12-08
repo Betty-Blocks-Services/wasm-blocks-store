@@ -1,4 +1,4 @@
-package betty-blocks:data-api-request@1.0.0;
+package betty-blocks:data-api-request@2.0.0;
 
 interface data-api-request {
     use betty-blocks-types:data-api/data-api@3.0.0.{helper-context};
@@ -9,21 +9,40 @@ interface data-api-request {
     // typed like this fails with "JSON.parse: unexpected character".
     type json-string = string;
 
+    // The Select options are enums whose case names are the options' values: with a plain
+    // `string` the IDE takes the option for Text and refuses the Select in function.json.
+    // `record` is a WIT keyword, hence the `%`; the case name is still `record`. A case name is
+    // kebab-case, so the output type value is `total-count`, not `totalCount`.
+    enum query-type {
+        %record,
+        collection,
+    }
+
+    enum sort-order {
+        ASC,
+        DESC,
+    }
+
+    enum output-type {
+        results,
+        total-count,
+    }
+
     // Parameter names match the option names in function.json one-to-one (bb functions validate
     // does not check this). `helper-context` is injected by the platform and is not an option.
     // `query-type` is not called `type` because `type` is a WIT keyword.
     data-api-request: func(
         helper-context: helper-context,
         model: betty-model,
-        query-type: string,
+        query-type: query-type,
         filter: option<string>,
         filter-variables: json-string,
         skip: option<u32>,
         take: option<u32>,
-        sort-order: string,
+        sort-order: sort-order,
         sort-field: option<string>,
         query-data: option<string>,
-        output-type: string,
+        output-type: output-type,
         schema-model: option<string>,
     ) -> result<json-string, string>;
 }

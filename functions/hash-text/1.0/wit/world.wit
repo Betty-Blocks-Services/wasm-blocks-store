@@ -1,24 +1,44 @@
-package betty-blocks:hash-text@1.0.0;
+package betty-blocks:hash-text@2.0.0;
 
 interface hash-text {
-    // A named alias rather than a bare `string`, as native Stringify's `value`: `text` is a Value
-    // option in function.json, so it arrives as JSON with its type intact (a number stays a
-    // number). The step converts a number or boolean to text, as the classic expressions did.
-    type json-string = string;
+    // `text` is a Value option in function.json, so its parameter is `betty-value`: the IDE
+    // reads the type's name, and takes a `json-string` for a Map option. It arrives as JSON with
+    // its type intact (a number stays a number), as native Stringify's `value`. The step
+    // converts a number or boolean to text, as the classic expressions did.
+    use betty-blocks-types:types/types@3.0.0.{betty-value};
+
+    // `algorithm` and `output-encoding` are Select options in function.json. A Select option
+    // must be an enum whose case names are the option's values: with a plain `string` the IDE
+    // takes the option for Text and refuses the Select in function.json.
+    enum algorithm {
+        sha256,
+        sha384,
+        sha512,
+        sha1,
+        md5,
+        hmac-sha256,
+        hmac-sha384,
+        hmac-sha512,
+    }
+
+    enum output-encoding {
+        hex,
+        base64,
+    }
 
     // Parameter names match the option names in function.json one-to-one (bb functions validate
     // does not check this). `secret-key` is an option so that a variable that is empty at run
-    // time arrives as empty input instead of failing before the step runs. `algorithm` and
-    // `output-encoding` are Select options in function.json, received as a plain `string`
-    // holding the chosen option's `value`.
+    // time arrives as empty input instead of failing before the step runs.
     hash-text: func(
-        algorithm: string,
-        text: json-string,
+        algorithm: algorithm,
+        text: betty-value,
         secret-key: option<string>,
-        output-encoding: string,
+        output-encoding: output-encoding,
     ) -> result<string, string>;
 }
 
 world main {
+    import betty-blocks-types:types/types@3.0.0;
+
     export hash-text;
 }

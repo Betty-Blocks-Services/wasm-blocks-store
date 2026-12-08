@@ -21,7 +21,7 @@ fixes), empty results, errors, and Record and Collection results used in loops a
 | Skip, Take | Take defaults to 200 when empty or 0 and is at most 5000. The Data API returns at most 200 records per request (a higher `take` is rejected), so a Take above 200 is fetched in several requests of 200 using Skip, and returned as one list. **Use a unique Sort field for that** (see below) |
 | Sort order, Sort field | Sorting is only added when a sort field is given: a property name, or a relation path like `company.name` |
 | Query data | The properties and relations to retrieve, e.g. `name company { id name }`. The record's `id` is always added (see below) |
-| Output type | `results` or `totalCount` for a collection; ignored for a record |
+| Output type | `results` or `total-count` for a collection; ignored for a record |
 | Result | Record or Object (one record), Collection or Array (the records) or Number (total count). Bind it as a Collection of the selected model to use the records in steps that need a collection, e.g. a loop that updates each one. The properties in Query data have to exist on that model. |
 
 ## Things to know

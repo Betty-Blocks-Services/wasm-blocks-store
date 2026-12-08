@@ -22,6 +22,8 @@ pub enum QueryType {
 }
 
 impl QueryType {
+    /// The ActionsJS step's option values, as in the test cases generated from it.
+    #[cfg(test)]
     pub fn parse(text: &str) -> Result<Self, String> {
         match text.trim() {
             "record" => Ok(Self::Record),
@@ -40,6 +42,8 @@ pub enum OutputType {
 }
 
 impl OutputType {
+    /// The ActionsJS step's option values, as in the test cases generated from it.
+    #[cfg(test)]
     pub fn parse(text: &str) -> Result<Self, String> {
         match text.trim() {
             "" | "results" => Ok(Self::Results),
@@ -58,6 +62,8 @@ pub enum SortOrder {
 }
 
 impl SortOrder {
+    /// The ActionsJS step's option values, as in the test cases generated from it.
+    #[cfg(test)]
     pub fn parse(text: &str) -> Result<Self, String> {
         match text.trim() {
             "" | "ASC" => Ok(Self::Asc),

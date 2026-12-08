@@ -12,24 +12,15 @@ use md5::Md5;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 
-use crate::bindings::exports::betty_blocks::hash_text::hash_text::Guest;
+use crate::bindings::betty_blocks_types::types::types::BettyValue;
+use crate::bindings::exports::betty_blocks::hash_text::hash_text::{
+    Algorithm, Guest, OutputEncoding,
+};
 
 struct HashText;
 
 /// The hash functions of the classic expressions (sha1, sha256, sha384, sha512, md5,
 /// hmac_sha256, hmac_sha384, hmac_sha512), with the same output for the same input.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Algorithm {
-    Sha256,
-    Sha384,
-    Sha512,
-    Sha1,
-    Md5,
-    HmacSha256,
-    HmacSha384,
-    HmacSha512,
-}
-
 impl Algorithm {
     fn label(self) -> &'static str {
         match self {
@@ -49,43 +40,6 @@ impl Algorithm {
             self,
             Algorithm::HmacSha256 | Algorithm::HmacSha384 | Algorithm::HmacSha512
         )
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum OutputEncoding {
-    Hex,
-    Base64,
-}
-
-const ALGORITHM_VALUES: &str = "\"sha256\", \"sha384\", \"sha512\", \"sha1\", \"md5\", \"hmac-sha256\", \"hmac-sha384\" or \"hmac-sha512\"";
-
-fn parse_algorithm(value: &str) -> Result<Algorithm, String> {
-    // Also accepts the classic expression names (hmac_sha256) and dashed spellings (sha-256).
-    let normalized = value.trim().to_ascii_lowercase().replace(['_', '-'], "");
-    match normalized.as_str() {
-        "sha256" => Ok(Algorithm::Sha256),
-        "sha384" => Ok(Algorithm::Sha384),
-        "sha512" => Ok(Algorithm::Sha512),
-        "sha1" => Ok(Algorithm::Sha1),
-        "md5" => Ok(Algorithm::Md5),
-        "hmacsha256" => Ok(Algorithm::HmacSha256),
-        "hmacsha384" => Ok(Algorithm::HmacSha384),
-        "hmacsha512" => Ok(Algorithm::HmacSha512),
-        _ => Err(format!(
-            "\"Algorithm\" must be {ALGORITHM_VALUES}, found \"{}\" — pick one of the values in the step's \"Algorithm\" option",
-            value.trim()
-        )),
-    }
-}
-
-fn parse_output_encoding(value: &str) -> Result<OutputEncoding, String> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "" | "hex" => Ok(OutputEncoding::Hex),
-        "base64" => Ok(OutputEncoding::Base64),
-        other => Err(format!(
-            "\"Output encoding\" must be \"hex\" or \"base64\", found \"{other}\" — pick one of the two values in the step's \"Output encoding\" option"
-        )),
     }
 }
 
@@ -132,14 +86,11 @@ fn hmac<M: Mac + hmac::digest::KeyInit>(key: &str, text: &str) -> Vec<u8> {
 }
 
 fn hash_text(
-    algorithm: &str,
+    algorithm: Algorithm,
     text: &str,
     secret_key: &str,
-    output_encoding: &str,
+    output_encoding: OutputEncoding,
 ) -> Result<String, String> {
-    // Validate every option before doing any work, so a misconfiguration is reported first.
-    let algorithm = parse_algorithm(algorithm)?;
-    let output_encoding = parse_output_encoding(output_encoding)?;
     let text = text_from_json(text)?;
     let text = text.as_str();
     let name = algorithm.label();
@@ -174,26 +125,60 @@ fn hash_text(
 
 impl Guest for HashText {
     fn hash_text(
-        algorithm: String,
-        text: String,
+        algorithm: Algorithm,
+        text: BettyValue,
         secret_key: Option<String>,
-        output_encoding: String,
+        output_encoding: OutputEncoding,
     ) -> Result<String, String> {
         hash_text(
-            &algorithm,
+            algorithm,
             &text,
             secret_key.as_deref().unwrap_or_default(),
-            &output_encoding,
+            output_encoding,
         )
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::{Algorithm, OutputEncoding};
+
+    /// The enum case for an option value, so the tests read like the values in function.json.
+    fn algorithm(value: &str) -> Algorithm {
+        match value {
+            "sha256" => Algorithm::Sha256,
+            "sha384" => Algorithm::Sha384,
+            "sha512" => Algorithm::Sha512,
+            "sha1" => Algorithm::Sha1,
+            "md5" => Algorithm::Md5,
+            "hmac-sha256" => Algorithm::HmacSha256,
+            "hmac-sha384" => Algorithm::HmacSha384,
+            "hmac-sha512" => Algorithm::HmacSha512,
+            other => panic!("no algorithm {other}"),
+        }
+    }
+
+    fn encoding(value: &str) -> OutputEncoding {
+        match value {
+            "hex" => OutputEncoding::Hex,
+            "base64" => OutputEncoding::Base64,
+            other => panic!("no output encoding {other}"),
+        }
+    }
+
+    /// Calls the step with `text` as the JSON the platform sends for the Value option.
+    fn hash_json(algorithm: &str, json: &str, key: &str, encoding: &str) -> Result<String, String> {
+        super::hash_text(
+            self::algorithm(algorithm),
+            json,
+            key,
+            self::encoding(encoding),
+        )
+    }
 
     /// Calls the step with `text` as the JSON string the platform sends for a text value.
     fn hash_text(algorithm: &str, text: &str, key: &str, encoding: &str) -> Result<String, String> {
-        super::hash_text(
+        hash_json(
             algorithm,
             &serde_json::to_string(text).unwrap(),
             key,
@@ -211,7 +196,7 @@ mod tests {
             ("false", "false"),
         ] {
             assert_eq!(
-                super::hash_text("sha256", json, "", "hex").unwrap(),
+                hash_json("sha256", json, "", "hex").unwrap(),
                 hash_text("sha256", text, "", "hex").unwrap(),
                 "{json}"
             );
@@ -226,7 +211,7 @@ mod tests {
             ("{\"a\": 1}", "is a record"),
             ("not json", "did not arrive as a valid value"),
         ] {
-            let error = super::hash_text("sha256", json, "", "hex").unwrap_err();
+            let error = hash_json("sha256", json, "", "hex").unwrap_err();
             assert!(error.contains(expected), "{json}: {error}");
         }
     }
@@ -234,7 +219,7 @@ mod tests {
     #[test]
     fn an_empty_text_value_hashes_the_empty_string() {
         assert_eq!(
-            super::hash_text("sha1", "\"\"", "", "hex").unwrap(),
+            hash_json("sha1", "\"\"", "", "hex").unwrap(),
             "da39a3ee5e6b4b0d3255bfef95601890afd80709"
         );
     }
@@ -316,15 +301,6 @@ mod tests {
     }
 
     #[test]
-    fn accepts_the_classic_expression_names() {
-        assert_eq!(
-            hash_text("hmac_sha256", "what do ya want for nothing?", "Jefe", "").unwrap(),
-            hash_text("hmac-sha256", "what do ya want for nothing?", "Jefe", "").unwrap()
-        );
-        assert!(hash_text("SHA-512", "x", "", "").is_ok());
-    }
-
-    #[test]
     fn hmac_takes_a_key_longer_than_the_block_size() {
         // A 131-character key, longer than SHA-256's 64-byte block, so HMAC hashes it first.
         // Expected value: `printf x | openssl dgst -sha256 -hmac <131 times "a">`.
@@ -353,14 +329,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_output_encoding_defaults_to_hex() {
-        assert_eq!(
-            hash_text("sha1", "abc", "", "").unwrap(),
-            "a9993e364706816aba3e25717850c26c9cd0d89d"
-        );
-    }
-
-    #[test]
     fn hmac_without_a_key_is_refused() {
         let error = hash_text("hmac-sha256", "message", "", "hex").unwrap_err();
         assert!(error.contains("\"Secret key\" is empty"), "{error}");
@@ -370,21 +338,5 @@ mod tests {
     fn a_key_with_a_plain_hash_is_refused() {
         let error = hash_text("sha256", "message", "key", "hex").unwrap_err();
         assert!(error.contains("SHA-256 does not use a key"), "{error}");
-    }
-
-    #[test]
-    fn unknown_values_name_the_option() {
-        let error = hash_text("crc32", "message", "", "hex").unwrap_err();
-        assert!(error.contains("\"Algorithm\""), "{error}");
-        assert!(error.contains("\"crc32\""), "{error}");
-
-        let error = hash_text("sha256", "message", "", "base32").unwrap_err();
-        assert!(error.contains("\"Output encoding\""), "{error}");
-    }
-
-    #[test]
-    fn an_invalid_output_encoding_is_reported_before_a_missing_key() {
-        let error = hash_text("hmac-sha256", "message", "", "base32").unwrap_err();
-        assert!(error.contains("\"Output encoding\""), "{error}");
     }
 }

@@ -8,6 +8,42 @@ Each entry: the fact, how it was found, and where it should eventually land in t
 
 ---
 
+## The IDE takes a step's option types from the names of its WIT types: a Select needs an `enum`, a Value needs `betty-value` (2026-12-08)
+
+**Fact:** editing a step's function JSON in the IDE fails when an option's `meta.type` does not
+match the type of its WIT parameter, with errors like:
+
+- `Option "output-encoding" can not change from Text to Select, the component does not accept that`
+  (gunzip: a Select option on a `string` parameter);
+- `Option "text" can not change from Map to Value, the component does not accept that` (hash-text,
+  and the same for zip, unzip and pdf-merge: a Value option on a `json-string` parameter).
+
+The IDE reads the **name** of the WIT type, not what it holds: `string` is Text, a type alias named
+`json-string` is Map, `betty-value` (from `betty-blocks-types:types`, itself an alias of
+`json-string`) is Value, and a Select needs an `enum` whose case names are the option's values.
+`bb functions publish` does not check this: these steps published and ran on a canvas, and the
+mismatch only showed when the function JSON was edited in the IDE.
+
+**How found:** editing the function JSON of gunzip, hash-text, zip, unzip and pdf-merge in the IDE.
+The product team made the same change in `block-store-wasm-components` for liquid-template
+(`json-string` for its Map option, `betty-value` for its Value option), and import-records here
+already used enums and `betty-value` without the error.
+
+**Why it matters:** a Select must be an `enum` and a Value must be `betty-value`. Changing a
+`string` to an `enum` changes the step's interface, so it is a breaking change. A case name is
+kebab-case and cannot be camelCase, so data-api-request's output type value became `total-count`
+(was `totalCount`); `record` is a WIT keyword and is written `%record`. Both types are still a
+`String` in Rust, so a Value parameter needs no code change beyond its type name.
+
+**Where this lands:** the crash course's option types reference (section 5.4), which now has a WIT
+type per option type.
+
+**Status:** the two errors were observed in the IDE on 2026-12-08. That the enum and `betty-value`
+versions of these steps are accepted in the IDE is not yet confirmed for these steps (it is for
+import-records).
+
+---
+
 ## The Data API returns a Decimal property as a string with its scale, e.g. "100.00" (2026-11-29)
 
 **Fact, confirmed live:** a Decimal property read through the Data API reaches a step as a JSON
