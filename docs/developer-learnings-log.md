@@ -8,6 +8,66 @@ Each entry: the fact, how it was found, and where it should eventually land in t
 
 ---
 
+## `import-records` timings: `createMany` takes 10,000 records per request, 50,000 rows in 12 s; 5,000 rows with deduplication took 23 s in requests of 500 (2026-11-30)
+
+**Fact:** on a canvas, `import-records` 1.0 imported 5,000 rows without deduplication in 2.7 to 3 seconds and 50,000 rows in 25 seconds. The step then wrote in requests of 500 records (`createMany<Model>`; 10,000 since the update below), so that is about 0.25 s per request, and the time grows with the number of rows. 5,000 rows with deduplication on took 23 seconds: one lookup of 5000 values (or, if the Data API refuses 5000, one refused request and 25 lookups of 200), then requests of 500 creates and 500 upserts.
+
+**How found:** canvas runs with the action's run time.
+
+**Why it matters:** a step with 50,000 creates stays well under the 10-minute action limit. 5,000 rows with deduplication took about 8 times as long as 5,000 rows without; these were separate runs and whether they used the same file was not recorded. Whether the difference is the lookup or `upsertMany` being slower than `createMany` was not measured, so do not assume either.
+
+**Where this lands:** `import-records/1.0/README.md`, and the crash course's section on Data API throughput.
+
+**Update, the same day: requests of 10,000.** With the write batch raised from 500 to 10,000 records per `createMany<Model>` request, 50,000 rows took 12 seconds (was 25) and 100,000 rows about 24 seconds, without errors. So `createMany` accepts 10,000 records in one request, and the time per record halves. A batch with one invalid record fails as a whole. Not measured with 10,000: deduplication (`upsertMany`).
+
+**Status:** measured on a canvas, 2026-11-30; the cause of the deduplication time is open.
+
+---
+
+## An optional Property option with nothing selected arrives as `null`: declare it `option<list<betty-property-path>>`, not `list<...>` (2026-11-30)
+
+**Fact:** `import-records` 1.0 has a Property option (`"type": "Property", "model": "model"`, not required) typed `list<betty-property-path>` in the WIT, the type native Upsert uses for its required Unique By option. With a property selected, the step got a list with that property's `name` and `kind`, and deduplication worked for an email property and for the id property (the id can be selected in the Property option). With **no property selected**, the action failed before the step ran:
+
+```json
+{ "errors": [ { "extensions": { "runtime": "wasmcloud", "statusCode": 400, "type": "ACTION RUN ERROR" }, "message": "can't access property \"length\", vec26 is null" } ] }
+```
+
+The platform passes `null` for the empty option, and the generated code that lowers the arguments into the component reads `.length` of it. Declaring the parameter `option<list<betty-property-path>>` lets `null` through as `none`.
+
+**How found:** canvas runs of `import-records` with Deduplicate records on (email property, id property) and off with no property selected.
+
+**Why it matters:** a parameter for a Property option that is not required must be an `option<list<...>>` in the WIT; a plain `list<...>` only works when the option always has a value. Only a Property option was tested; other option types that are not required likely need `option<...>` too (unverified). The error names a generated variable (`vec26`), not the option, so it is hard to trace. The `name` and `kind` strings the option sends (database name or camelCase, which kind for the id) were not recorded in this run.
+
+**Where this lands:** the crash course's section on option types and WIT parameters, and `import-records/1.0/README.md`.
+
+**Status:** the `null` failure was observed on a canvas, 2026-11-30. The `option<list<...>>` fix ran on a canvas the same day: with no property selected, Deduplicate off runs and Deduplicate on gives the step's own message. Confirmed.
+
+---
+
+## A file property in a Value option arrives as an object with its `url`; with debug logging on, the action then answers with an empty wasmcloud 500 after the step succeeded (2026-11-29)
+
+**Fact:** `import-records` 1.0 takes its import file through a Value option with `allowedKinds: ["STRING", "FILE"]`, typed `betty-value` (a JSON string) in the WIT. On the canvas, both a file property of a record and a URL as text worked: the step read the file property's `url` (the `{"name": ..., "url": ...}` shape the native Send Mail step reads) and imported the file.
+
+With **debug logging on** for the action and a **file property** selected in that option, the action's response to the caller is always:
+
+```json
+{ "errors": [ { "extensions": { "runtime": "wasmcloud", "statusCode": 500 }, "message": "" } ] }
+```
+
+The import has run completely at that point (the records are in the database), and the action log shows no error. With debug logging off, or with a URL as text in the same option, the response is fine.
+
+**How found:** canvas runs of `import-records`, switching debug logging and the kind of value in the Import file option one at a time.
+
+**Cause (inferred, not confirmed):** the step itself does no logging, and its code path is the same for a file and a URL once the `url` is read, so the failure is most likely in what the platform does with the step's inputs when debug logging is on: logging a FILE-kind value. Not yet checked: whether a native step with a FILE value (Add Variable to Array allows `FILE`) gives the same 500 with debug logging on, which would show it is not specific to custom steps.
+
+**Why it matters:** the empty 500 looks like a failed action to the end user while the data was written, and nothing in the action log points at the cause. When an action with a file input answers with this error, turn debug logging off before debugging the step. An earlier identical 500 with a belongs-to relation mapping in the same step (2026-11-27, before the option accepted a file) is not explained by this yet: whether debug logging was on in that run was not recorded.
+
+**Where this lands:** the crash course's known-issues section, and `import-records/1.0/README.md`.
+
+**Status:** observed on a canvas, 2026-11-29 (the conditions confirmed; the cause inferred).
+
+---
+
 ## The Data API returns a Decimal property as a string with its scale, e.g. "100.00" (2026-11-29)
 
 **Fact, confirmed live:** a Decimal property read through the Data API reaches a step as a JSON
@@ -24,6 +84,48 @@ as text. Whole numbers and other number variables arrive as JSON numbers.
 **Where this lands:** crash-course section on `Value` inputs; `hash-text` README.
 
 **Status:** confirmed (canvas).
+
+---
+
+## `createMany<Model>` and `upsertMany<Model>` mutations with an `$input` variable work through the host `request` function (2026-11-26)
+
+**Fact:** `import-records` 1.0 writes with `request(helper-context, "mutation { createMany<Model>(input: $input) { id } }", "{\"input\": [...]}")`: the `betty-blocks-types:data-api@3.0.0` host function with the `helper-context`, and the records as a GraphQL variable (`$input` is not declared in the document). On the canvas this created the records of an imported CSV, and with deduplication on, `upsertMany<Model>(input: $input)` (each input with the existing `id`) updated the matching records. The duplicate lookup, `query($where: <Model>FilterInput) { all<Model>(where: $where, skip:, take: 200) { ... } }` with `where` as a variable, worked too. This qualifies the 2026-10-23 entry below, where a direct `updatePerson(id:, input: { ... })` mutation with the input inline and no variables was refused: a direct mutation is not refused as such. Which difference matters (the bulk mutation, the input as a variable, or the app: a production-zone app then, a test app now) is not isolated.
+
+**How found:** the first canvas run of `import-records` on a test app.
+
+**Why it matters:** a custom step can write records through `request` and the `helper-context`, without the native steps' `borrow<data-api>` parameter.
+
+**Where this lands:** the crash course's section on the Data API from a step, and the `data-api-query` README's note on mutations.
+
+**Status:** confirmed on a canvas for `createMany`, `upsertMany` and the filtered lookup, 2026-11-26.
+
+---
+
+## `waki` refuses a URL with a space ("invalid uri character"); Betty Blocks file URLs can have one (2026-11-26)
+
+**Fact:** a file property's asset URL holds the file name as it was uploaded, so it can contain spaces (`.../assets/files/CSV webuser data import`). `waki` 0.5.1's `Client::new().get(url).send()` fails on it with the error `invalid uri character` before any request is made. The ActionsJS import step downloaded the same URL fine, because `fetch` percent-encodes it. `import-records` now percent-encodes spaces, non-ASCII and the other characters a URI may not contain before each request, and keeps `%` and the reserved characters, so an encoded URL does not change.
+
+**How found:** the first canvas run of `import-records` with an uploaded CSV failed with `Downloading the import file failed: invalid uri character`. With a space in its URL, the component test in `import-records/1.0/tests/mod.rs` gives the same error without the encoding and passes with it.
+
+**Why it matters:** any step that passes a URL from the app to `waki` (file properties, user input) needs to encode it first, or it fails on file names with spaces or accents.
+
+**Where this lands:** the crash course's section on HTTP calls from a step.
+
+**Status:** confirmed: reproduced in the test harness with the error from the canvas, and the fix confirmed on the canvas, 2026-11-26.
+
+---
+
+## A `waki` GET works against `wasmtime-testing-helper`'s stubbed HTTP handler, also next to `betty-blocks-types` imports (2026-11-26)
+
+**Fact:** `import-records` 1.0 downloads its file with `waki` (`Client::new().get(url).send()`, then `body()`), with the `wit-bindgen 0.42` / `wasi 0.14.2` / `waki 0.5.1` trio and the `with:` remap of `exchange-code-for-tokens`. Its world imports `wasi:http/outgoing-handler@0.2.6` next to `betty-blocks-types:data-api@3.0.0` and `types@3.0.0`. In `tests/mod.rs` the built component runs with `harness.stub_http_handler(Ok(hyper::Response::builder().status(..).body(..)))` and `harness.mock(DATA_API, "request", ..)` together: the stubbed body (and a stubbed 403) reaches the component, and the Data API mock sees the requests that follow. `exchange-code-for-tokens/1.0/tests/mod.rs` records a `StreamError::Closed` for its `waki` POST in the same harness; a GET without a request body does not hit it.
+
+**How found:** writing the component tests of `import-records` (3 tests, passing with `cargo +1.94 test -p import-records`).
+
+**Why it matters:** a step that downloads something can be tested end to end without a network. The POST failure is probably about sending a request body, not about `waki` and the harness in general (not investigated).
+
+**Where this lands:** the crash course's section on testing a step that makes HTTP calls.
+
+**Status:** confirmed for GET in the test harness, 2026-11-26. The same `waki` download ran on a canvas in `import-records` from 2026-11-26 on, so the step's code works live too; the harness itself only runs locally.
 
 ---
 
@@ -93,7 +195,7 @@ So the Data API does not decode backslash escapes in a string and does not valid
 
 **Where this lands:** the `data-api-query` README, "Behaviour".
 
-**Status:** both outcomes seen firsthand on the canvas on 2026-10-23.
+**Status:** both outcomes seen firsthand on the canvas on 2026-10-23. Qualified on 2026-11-26: a `createMany<Model>` mutation with its input as a variable did work through `request` (see that entry above).
 
 ---
 

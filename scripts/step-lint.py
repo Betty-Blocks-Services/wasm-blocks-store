@@ -56,6 +56,12 @@ def split_top(text):
     return [part.strip() for part in parts if part.strip()]
 
 
+def unescape(name):
+    """A WIT name without the `%` that lets a keyword be a name (`%result`): the compiled component,
+    and so the platform, has the plain name."""
+    return name.strip().removeprefix("%")
+
+
 def parse_wit(text):
     """Returns (functions, records, definitions, aliases) of one WIT file's text.
 
@@ -69,7 +75,7 @@ def parse_wit(text):
         fields = {}
         for field in split_top(match.group(2)):
             name, _, type_ = field.partition(":")
-            fields[name.strip()] = type_.strip()
+            fields[unescape(name)] = type_.strip()
         records[match.group(1)] = fields
         definitions[match.group(1)] = " ".join(fields.values())
     for match in re.finditer(r"variant\s+([\w-]+)\s*\{(.*?)\}", text, re.DOTALL):
@@ -84,7 +90,7 @@ def parse_wit(text):
         params = {}
         for param in split_top(match.group(2)):
             name, _, type_ = param.partition(":")
-            params[name.strip()] = type_.strip()
+            params[unescape(name)] = type_.strip()
         functions[match.group(1)] = (params, (match.group(3) or "").strip())
     return functions, records, definitions, aliases
 
