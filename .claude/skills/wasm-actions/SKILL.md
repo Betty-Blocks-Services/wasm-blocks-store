@@ -74,7 +74,10 @@ Full detail: [CONTRIBUTING.md](../../CONTRIBUTING.md)'s "Git workflow" section.
    — Betty Blocks' own production Block Store component examples (generate-uuid, generate-random-hex,
    store-file-base64, etc.). The best source of truth for current `function.json`/WIT/Rust
    patterns; check it before trusting this repo's docs if they disagree, since the product
-   team's repo moves independently of this one.
+   team's repo moves independently of this one. It is also the repo linked to My BB that
+   publishes steps to the Block Store: a step from here that has been ported there is removed
+   from this repo, and further fixes to it go there (CONTRIBUTING.md, "When a step is ported to
+   block-store-wasm-components").
 4. **[bettyblocks/native-wasm-components](https://github.com/bettyblocks/native-wasm-components)**
    — Betty Blocks' first-party, built-into-the-platform steps (Create Record, Update, Upsert,
    Delete, Expression, HTTP, Send Mail, Logging, etc.). Different repo, different build stack
