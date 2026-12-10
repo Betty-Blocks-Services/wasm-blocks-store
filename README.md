@@ -11,6 +11,10 @@ that repo is the product team's own shipped examples and is the best reference f
 current `function.json`/WIT/Rust patterns. This repo is for custom steps solving a
 real need, built and maintained by the community.
 
+`block-store-wasm-components` is also the repo that is linked to My BB and publishes steps to
+the Block Store. A step from here that has been ported there is removed from this repo, so
+there is one source for it: look for it in that repo's `functions/`.
+
 ## What belongs here
 
 Only **completed, working** steps. Concretely, before something lands on `main`:

@@ -141,6 +141,15 @@ Include, at minimum:
   example one step per PR): a big PR takes more review rounds, and its own fixes add more to
   review.
 
+## When a step is ported to block-store-wasm-components
+
+[`bettyblocks/block-store-wasm-components`](https://github.com/bettyblocks/block-store-wasm-components)
+is the repo that is linked to My BB and publishes steps to the Block Store. Once a step from here
+has been merged there, remove it from `functions/` here in a PR of its own (with any workspace
+dependency in the root `Cargo.toml` that no other step uses), so there is one source for it.
+Further fixes to that step go to `block-store-wasm-components`. What was learned building it
+stays in `docs/developer-learnings-log.md`.
+
 ## Grouping related steps into a block
 
 If several steps are meant to be used together (not standalone, like `slugify-text`, but a set
