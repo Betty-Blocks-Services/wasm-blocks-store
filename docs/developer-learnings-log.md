@@ -8,15 +8,18 @@ Each entry: the fact, how it was found, and where it should eventually land in t
 
 ---
 
-## The IDE takes a step's option types from the names of its WIT types: a Select needs an `enum`, a Value needs `betty-value` (2026-12-08)
+## The IDE takes a step's option types from the names of its WIT types: a Select needs an `enum`, a Value `betty-value`, a Property with a kind `betty-unique-by` (2026-12-08, updated 2026-12-10)
 
-**Fact:** editing a step's function JSON in the IDE fails when an option's `meta.type` does not
-match the type of its WIT parameter, with errors like:
+**Fact:** editing a step's function JSON in the IDE fails when an option does not match the type of
+its WIT parameter, with errors like:
 
 - `Option "output-encoding" can not change from Text to Select, the component does not accept that`
   (gunzip: a Select option on a `string` parameter);
 - `Option "text" can not change from Map to Value, the component does not accept that` (hash-text,
-  and the same for zip, unzip and pdf-merge: a Value option on a `json-string` parameter).
+  and the same for zip, unzip and pdf-merge: a Value option on a `json-string` parameter);
+- `Option "unique-property" can not change from Value to Property, the component does not accept
+  that` and `Option "schemaModelBettyPropertyPath" can not be removed` (import-records: a Property
+  option on an `option<list<betty-property-path>>` parameter).
 
 The IDE reads the **name** of the WIT type, not what it holds: `string` is Text, a type alias named
 `json-string` is Map, `betty-value` (from `betty-blocks-types:types`, itself an alias of
@@ -24,23 +27,64 @@ The IDE reads the **name** of the WIT type, not what it holds: `string` is Text,
 `bb functions publish` does not check this: these steps published and ran on a canvas, and the
 mismatch only showed when the function JSON was edited in the IDE.
 
-**How found:** editing the function JSON of gunzip, hash-text, zip, unzip and pdf-merge in the IDE.
-The product team made the same change in `block-store-wasm-components` for liquid-template
-(`json-string` for its Map option, `betty-value` for its Value option), and import-records here
-already used enums and `betty-value` without the error.
+A block pushed to the Block Store through the registry gets a function JSON that wit-ui-generator
+generates from the WIT, with the same rules. For import-records 1.0.0 it generated:
 
-**Why it matters:** a Select must be an `enum` and a Value must be `betty-value`. Changing a
-`string` to an `enum` changes the step's interface, so it is a breaking change. A case name is
-kebab-case and cannot be camelCase, so data-api-request's output type value became `total-count`
-(was `totalCount`); `record` is a WIT keyword and is written `%record`. Both types are still a
-`String` in Rust, so a Value parameter needs no code change beyond its type name.
+- `unique-property` (`option<list<betty-property-path>>`) as a generic `Value` with
+  `allowedKinds: ["ARRAY"]` and `schemaModel: "schemaModelBettyPropertyPath"`, plus a hidden
+  `SchemaModel` option of that name. `betty-property-path` is a record that wit-ui-generator does
+  not know, and a record becomes a schema model. In the IDE that option cannot be removed and the
+  Value cannot become a Property: the two errors above.
+- every `json-string` parameter as a Map with `required: true`, also the mappings that the step
+  treats as optional;
+- the step's `betty-flat-output` record (fields `result` and `column-errors`, both `string`) as two
+  Text outputs, as in native prompt-call.
 
-**Where this lands:** the crash course's option types reference (section 5.4), which now has a WIT
-type per option type.
+The fix, released as import-records 1.0.1 and working in the IDE: `unique-property:
+option<betty-unique-by>` and `option<json-string>` for the optional mappings.
+`betty-unique-by` is an alias of `list<betty-property-path>` added to `betty-blocks-types:types`
+in 3.2.0 for this purpose (commit "add betty-unique-by type to types 3.2.0" in
+wasm-base-components): wit-ui-generator turns it into a Property option on the `model` option, and
+the step gets the selected property's `name` and `kind`. With `option<...>` it is not required.
+`option<json-string>` is a Map that is not required; in Rust the parameter is an `Option<String>`.
 
-**Status:** the two errors were observed in the IDE on 2026-12-08. That the enum and `betty-value`
-versions of these steps are accepted in the IDE is not yet confirmed for these steps (it is for
-import-records).
+**Secondhand, not verified here** (a colleague's answer, partly written by an AI tool):
+wit-ui-generator offers only INTEGER, EMAIL_ADDRESS, TEXT, STRING, DATE and LIST for a
+`betty-unique-by` option, so SERIAL, DECIMAL, PRICE and URL cannot be selected and DATE can (the
+step must handle or refuse it; import-records refuses a date). Native Upsert on `main` has the same
+`list<betty-property-path>` and gets the same generic Value from wit-ui-generator: what the IDE shows
+for Upsert comes from a function JSON stored in the Block Store. Its move to `betty-unique-by` was
+reverted.
+
+**A build gotcha that comes with it:** `data-api@3.0.0` still uses `types@3.0.0`, and
+`betty-unique-by` needs `types@3.2.0`, so the step uses two versions of `types`. That builds (the
+Rust modules become `types3_0_0` and `types3_2_0`), but only when the world does not also
+`import betty-blocks-types:types/types@3.0.0;` itself: with that import, `wkg` kept one `types`
+version in `wkg.lock` and a clean `wkg wit fetch` (no `wit/deps`) failed with
+`package 'betty-blocks-types:types@3.2.0' not found`; a second run passed, so it can pass locally
+and fail in CI. Without the import, a clean fetch passed every time.
+
+**How found:** editing the function JSON of gunzip, hash-text, zip, unzip, pdf-merge and the
+released import-records 1.0.0 in the IDE, and reading the function JSON that wit-ui-generator
+generated for import-records. The product team made the same change in `block-store-wasm-components`
+for liquid-template (`json-string` for its Map option, `betty-value` for its Value option). The
+`wkg` behaviour: clean fetches of import-records 1.0.1, with and without the extra import.
+
+**Why it matters:** a Select must be an `enum`, a Value must be `betty-value`, and a Property option
+that needs the property's kind must be `betty-unique-by`; a Map or Property that is not required
+needs `option<...>`. Changing a parameter's type changes the step's interface, so it is a breaking
+change. A case name is kebab-case and cannot be camelCase, so data-api-request's output type value
+became `total-count` (was `totalCount`); `record` is a WIT keyword and is written `%record`. Both
+`json-string` and `betty-value` are still a `String` in Rust, and `betty-unique-by` is a
+`Vec<BettyPropertyPath>`, so the code barely changes.
+
+**Where this lands:** the crash course's option types reference (section 5.4), which has a WIT type
+per option type.
+
+**Status:** all errors observed in the IDE (2026-12-08 and 2026-12-09). The `betty-unique-by` and
+`option<json-string>` fix confirmed in the IDE on the released import-records 1.0.1 (2026-12-10).
+That the enum and `betty-value` versions of gunzip, hash-text and the others are accepted in the
+IDE is not yet confirmed. The allowed kinds and the Upsert details are secondhand.
 
 ---
 
@@ -60,7 +104,7 @@ import-records).
 
 ---
 
-## An optional Property option with nothing selected arrives as `null`: declare it `option<list<betty-property-path>>`, not `list<...>` (2026-11-30)
+## An optional Property option with nothing selected arrives as `null`: declare it `option<...>`, not a plain `list<...>` (2026-11-30, updated 2026-12-10: `option<betty-unique-by>`)
 
 **Fact:** `import-records` 1.0 has a Property option (`"type": "Property", "model": "model"`, not required) typed `list<betty-property-path>` in the WIT, the type native Upsert uses for its required Unique By option. With a property selected, the step got a list with that property's `name` and `kind`, and deduplication worked for an email property and for the id property (the id can be selected in the Property option). With **no property selected**, the action failed before the step ran:
 
@@ -77,6 +121,8 @@ The platform passes `null` for the empty option, and the generated code that low
 **Where this lands:** the crash course's section on option types and WIT parameters, and `import-records/1.0/README.md`.
 
 **Status:** the `null` failure was observed on a canvas, 2026-11-30. The `option<list<...>>` fix ran on a canvas the same day: with no property selected, Deduplicate off runs and Deduplicate on gives the step's own message. Confirmed.
+
+**Update, 2026-12-10:** the `option<...>` part still holds, but not the `list<betty-property-path>`: wit-ui-generator does not turn it into a Property option (see the entry on option types above). Use `option<betty-unique-by>` from `types@3.2.0`, which import-records 1.0.1 does.
 
 ---
 

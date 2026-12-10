@@ -491,7 +491,7 @@ Across the example components, the option "meta.type" values in use are:
   Output          all step-producing components             Declares the step's output variable; output.type is Text or Object depending on shape.
   --------------- ----------------------------------------- --------------------------------------------------------------------------------------------------------------------------------------------
 
-**Each option type needs a matching WIT parameter type.** The IDE reads the name of the WIT type to decide which option type a parameter is, and refuses a function.json that says otherwise when you edit the function JSON in the IDE ("Option "x" can not change from Text to Select, the component does not accept that"). `bb functions publish` does not check this, so a mismatch only shows up there.
+**Each option type needs a matching WIT parameter type.** The IDE reads the name of the WIT type to decide which option type a parameter is, and refuses a function.json that says otherwise when you edit the function JSON in the IDE ("Option "x" can not change from Text to Select, the component does not accept that", or "Option "x" can not be removed" for an option the WIT produces). `bb functions publish` does not check this, so a mismatch only shows up there. A block pushed through the registry gets a function.json that wit-ui-generator generates from the WIT by the same rules, so there the WIT type is all you have.
 
   --------------- --------------------------------------------------------------------------------------------------
   **type**        **WIT parameter type**
@@ -502,7 +502,7 @@ Across the example components, the option "meta.type" values in use are:
 
   Value           `betty-value` from `betty-blocks-types:types` (a JSON string). A `json-string` is read as Map, not Value
 
-  Map             `json-string` (a named alias of `string`)
+  Map             `json-string` (a named alias of `string`), or `option<json-string>` when it is not required
 
   Boolean         `option<bool>`
 
@@ -510,7 +510,9 @@ Across the example components, the option "meta.type" values in use are:
 
   Model           `betty-model`
 
-  Property        `list<betty-property>`, or `option<list<...>>` when it is not required
+  Property        `list<betty-property>` (the property's `name`), or `betty-unique-by` from `types@3.2.0` when the step needs its `kind` too; `option<...>` when it is not required. A plain `list<betty-property-path>` becomes a generic Value with a hidden schema model, not a Property
+
+  Output          the return type; a record named `betty-flat-output` gives one output per field (e.g. two Text outputs)
   --------------- --------------------------------------------------------------------------------------------------
 
 Other function.json fields worth knowing: category groups the step in the palette (Misc, Templates, Web Flow, Endpoint, ...); icon.name/color set its palette icon; yields (seen as "NONE" throughout the examples) is reserved for steps that branch/yield control flow; configuration.dependsOn lets one option clear or otherwise react to another option changing (used by Property depending on Model).
