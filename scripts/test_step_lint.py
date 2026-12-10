@@ -78,4 +78,6 @@ r = run(W("string"), manifest([A, RES()]), extra=sym); check("symlinked function
 r = subprocess.run([sys.executable, SCRIPT, "no-such-dir"], capture_output=True, text=True); check("missing directory fails", r, ["not a directory"], code=1)
 r = run(W("result<json-string, string>", "type json-string = string;"), manifest([A, sm])); check("schemaModel output with a named alias is fine", r, ["0 warning", "0 error"], code=0)
 r = run(W("string"), manifest([A, sm])); check("schemaModel output with a bare string warns", r, ["bare `string`"], code=0)
+# a keyword as a name is escaped with % in WIT; the component (and function.json) has the plain name
+r = run(W("result<r, string>", "record r { %result: string, other: string }"), manifest([A, RES(), RES("other")])); check("%-escaped record field matches its output", r, ["0 error"], code=0)
 print(f"{ok} passed, {bad} failed"); sys.exit(1 if bad else 0)

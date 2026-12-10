@@ -1,0 +1,180 @@
+{
+  "description": "Import the rows of a CSV or Excel file into a model: map columns to properties, convert numbers, dates and checkboxes, and update existing records instead of creating duplicates.",
+  "label": "Import from CSV or Excel",
+  "category": "Utilities",
+  "icon": {
+    "name": "UploadIcon",
+    "color": "Green"
+  },
+  "options": [
+    {
+      "meta": {
+        "type": "Value",
+        "allowedKinds": ["STRING", "FILE"],
+        "validations": {
+          "required": true
+        }
+      },
+      "name": "file",
+      "label": "Import file",
+      "info": "A file (e.g. the file property of a record), or the URL of a file as text. The step downloads the file from its URL."
+    },
+    {
+      "meta": {
+        "type": "Select",
+        "default": "csv",
+        "values": [
+          { "label": "CSV", "value": "csv" },
+          { "label": "Excel (XLSX, XLS or ODS)", "value": "excel" }
+        ],
+        "validations": {
+          "required": true
+        }
+      },
+      "name": "file-type",
+      "label": "Import file type",
+      "info": "CSV or Excel. For Excel the first sheet is imported."
+    },
+    {
+      "meta": {
+        "type": "Select",
+        "default": "auto",
+        "values": [
+          { "label": "Detect", "value": "auto" },
+          { "label": ";", "value": "semicolon" },
+          { "label": ",", "value": "comma" },
+          { "label": "|", "value": "pipe" },
+          { "label": "tab", "value": "tab" }
+        ],
+        "validations": {
+          "required": true
+        }
+      },
+      "name": "delimiter",
+      "label": "Delimiter",
+      "info": "The character between the values in a CSV file. Detect picks the one that occurs most in the header row. Not used for Excel."
+    },
+    {
+      "meta": {
+        "type": "Model",
+        "validations": {
+          "required": true
+        }
+      },
+      "name": "model",
+      "label": "Import model",
+      "info": "The model the records are imported into."
+    },
+    {
+      "meta": {
+        "type": "Map",
+        "validations": {
+          "required": true
+        }
+      },
+      "name": "import-mapping",
+      "label": "Import mapping",
+      "info": "KEY = column name in the file, VALUE = database name of the property, e.g. first_name. For a belongs-to relation: model.property, e.g. company.name. A KEY ending in * must be in the file when Column check is Required columns."
+    },
+    {
+      "meta": {
+        "type": "Map"
+      },
+      "name": "format-mapping",
+      "label": "Format mapping for import columns",
+      "info": "KEY = column name, VALUE = text, number, decimal, price, checkbox, or Date, Time or Datetime plus a pattern, e.g. Date, dd-MM-yyyy (Date alone: dd-MM-yyyy). Without a format a CSV value is text and an Excel cell keeps its type."
+    },
+    {
+      "meta": {
+        "type": "Map"
+      },
+      "name": "default-mapping",
+      "label": "Default mapping",
+      "info": "KEY = database name of a property or relation, VALUE = the value (or related record id) to set on every imported record. With Deduplicate records on, also on updated records: it overwrites that property."
+    },
+    {
+      "meta": {
+        "type": "Boolean",
+        "default": false
+      },
+      "name": "deduplicate",
+      "label": "Deduplicate records (update records if matched)",
+      "info": "When on, a row whose Unique property value matches an existing record updates that record instead of creating a new one. Rows with an empty value are skipped."
+    },
+    {
+      "meta": {
+        "type": "Property",
+        "model": "model",
+        "allowedKinds": [
+          "STRING",
+          "TEXT",
+          "EMAIL_ADDRESS",
+          "URL",
+          "LIST",
+          "INTEGER",
+          "SERIAL",
+          "DECIMAL",
+          "PRICE"
+        ]
+      },
+      "configuration": {
+        "dependsOn": [{ "option": "model", "action": "CLEAR" }]
+      },
+      "name": "unique-property",
+      "label": "Unique property",
+      "info": "The property that identifies a record, e.g. email. Map a column to it in the Import mapping. Its type sets how values are matched. Used when Deduplicate records is on."
+    },
+    {
+      "meta": {
+        "type": "Map"
+      },
+      "name": "update-mapping",
+      "label": "Update mapping for existing records",
+      "info": "Same as the Import mapping, but used for records that are updated. Leave empty to update existing records with the Import mapping."
+    },
+    {
+      "meta": {
+        "type": "Select",
+        "default": "off",
+        "values": [
+          { "label": "Off", "value": "off" },
+          { "label": "Required columns (KEY ends with *)", "value": "required" },
+          { "label": "All mapped columns", "value": "mapped" },
+          { "label": "Exact match (no other columns)", "value": "exact" }
+        ],
+        "validations": {
+          "required": true
+        }
+      },
+      "name": "column-check",
+      "label": "Column check",
+      "info": "Which mapped columns must be in the file. When on, a mismatch does NOT fail the step: nothing is imported and only Column errors says so, so add a Condition step. Off: a file without any mapped column fails."
+    },
+    {
+      "meta": {
+        "type": "Output",
+        "output": {
+          "type": "Text"
+        }
+      },
+      "name": "column-errors",
+      "label": "Column errors",
+      "info": "Empty when the file's columns pass the Column check. Otherwise a message for the user naming the missing and unexpected columns. Check it with a Condition step."
+    },
+    {
+      "meta": {
+        "type": "Output",
+        "validations": {
+          "required": true
+        },
+        "output": {
+          "type": "Text"
+        }
+      },
+      "name": "result",
+      "label": "Result",
+      "info": "How many records were created and updated, e.g. Records created: 10, records updated: 2. On a column mismatch: Records created: 0, records updated: 0."
+    }
+  ],
+  "yields": "NONE"
+}
